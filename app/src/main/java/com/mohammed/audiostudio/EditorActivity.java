@@ -408,11 +408,11 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         } else if (timeline.selectMode) {
             hint.setText("وضع التحديد: اسحب على المسار عشان تحدد جزء");
         } else if (clip != null) {
-            hint.setText("اسحب المقطع لتحريكه، أو اسحب طرفه لقصّه");
+            hint.setText("اضغط مطوّلًا على المقطع وحرّكه، أو اسحب الدوائر على أطرافه لقصّه");
         } else if (project.duration() == 0) {
             hint.setText("اضغط الزر الأحمر وابدأ الكلام");
         } else {
-            hint.setText("اضغط مطوّلًا على المسار واسحب لتحديد جزء");
+            hint.setText("ضغط مطوّل على مقطع = تحريك  •  زر «تحديد» = تحديد جزء");
         }
         timeline.invalidate();
     }

@@ -625,7 +625,7 @@ public final class TimelineView extends View {
             boolean narrow = x2 - x1 < edgeZone * 3;
             if (Math.abs(x - x1) < edgeZone && (!narrow || x < (x1 + x2) / 2)) pending = Mode.TRIM_L;
             else if (Math.abs(x - x2) < edgeZone) pending = Mode.TRIM_R;
-            else if (x > x1 && x < x2) pending = Mode.MOVE;
+            // Moving a clip needs a long press first (see longPress), so a normal drag only scrolls.
         }
         // Range edges inside the lane also work as handles.
         if (pending == Mode.PAN && hasRange() && ti == selectedTrack) {
@@ -837,6 +837,21 @@ public final class TimelineView extends View {
         int ti = trackAt(y);
         if (ti < 0) return;
         performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+        // Long press on a clip lifts it: drag it left/right or to another track.
+        Clip hit = Edits.clipAt(host.project().tracks.get(ti), sampleAt(x));
+        if (hit != null && !selectMode) {
+            selectedTrack = ti;
+            selectedClipId = hit.id;
+            clearRange();
+            dragClip = hit.copy();
+            dragTrackFrom = dragTrackTo = ti;
+            dragGrabOffset = sampleAt(x) - hit.start;
+            mode = Mode.MOVE;
+            host.onSelectionChanged();
+            invalidate();
+            return;
+        }
+        // Long press on empty space starts a range selection.
         selectedTrack = ti;
         selectedClipId = null;
         selA = selB = snap(sampleAt(x), null);
