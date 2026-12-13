@@ -37,10 +37,6 @@ import java.util.Locale;
 public final class MainActivity extends Activity {
     private ProjectStore store;
     private BeatStore beats;
-    private LinearLayout beatList;
-    private final PreviewPlayer preview = new PreviewPlayer();
-    private String playingBeat;
-    private static final int REQ_BEAT = 11;
     private LinearLayout list;
 
     @Override
@@ -51,7 +47,7 @@ public final class MainActivity extends Activity {
         // Prepare the beats that ship with the app (first launch only takes a few seconds).
         new Thread(() -> {
             beats.ensureBuiltins(this, Progress.NONE);
-            runOnUiThread(this::refreshBeats);
+            // nothing to refresh here: the beats live in their own screen
         }, "builtin-beats").start();
         getWindow().setStatusBarColor(Theme.BG);
         getWindow().setNavigationBarColor(Theme.BG);
@@ -78,18 +74,6 @@ public final class MainActivity extends Activity {
         root.addView(gap, new LinearLayout.LayoutParams(1, Theme.dp(this, 10)));
         root.addView(beatButton());
 
-        LinearLayout beatHead = new LinearLayout(this);
-        beatHead.setOrientation(LinearLayout.HORIZONTAL);
-        beatHead.setGravity(Gravity.CENTER_VERTICAL);
-        beatHead.setPadding(0, Theme.dp(this, 26), 0, Theme.dp(this, 10));
-        beatHead.addView(Theme.text(this, "الإيقاعات", 16, Theme.TEXT2, true), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        TextView addBeat = Theme.text(this, "+ إضافة إيقاع", 14, Theme.ACCENT2, true);
-        addBeat.setOnClickListener(v -> pickBeat());
-        beatHead.addView(addBeat);
-        root.addView(beatHead);
-        beatList = new LinearLayout(this);
-        beatList.setOrientation(LinearLayout.VERTICAL);
-        root.addView(beatList);
 
         TextView sec = Theme.text(this, "مشاريعك", 16, Theme.TEXT2, true);
         sec.setPadding(0, Theme.dp(this, 26), 0, Theme.dp(this, 10));
@@ -105,15 +89,8 @@ public final class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         refresh();
-        refreshBeats();
     }
 
-    @Override
-    protected void onPause() {
-        super.onPause();
-        preview.stop();
-        playingBeat = null;
-    }
 
     @Override
     protected void onDestroy() {
@@ -137,147 +114,10 @@ public final class MainActivity extends Activity {
         texts.setOrientation(LinearLayout.VERTICAL);
         texts.setPadding(Theme.dp(this, 14), 0, 0, 0);
         texts.addView(Theme.text(this, "تسجيل على إيقاع", 19, Color.WHITE, true));
-        texts.addView(Theme.text(this, "الإيقاع بمسار وصوتك بمسار، وتسمعه بالسماعة", 13, 0xCCFFFFFF, false));
+        texts.addView(Theme.text(this, "مكتبة الإيقاعات: اسمع، اختر، وسجّل عليها", 13, 0xCCFFFFFF, false));
         card.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        card.setOnClickListener(v -> {
-            List<BeatStore.Beat> list = beats.list(this);
-            if (list.isEmpty()) { pickBeat(); return; }
-            List<Dialogs.Item> items = new ArrayList<>();
-            for (BeatStore.Beat b : list)
-                items.add(new Dialogs.Item(Icons.VOICE, Theme.ACCENT2, b.name, beatMeta(b), () -> startOnBeat(b)));
-            items.add(new Dialogs.Item(Icons.PLUS, Theme.TEXT2, "إضافة إيقاع جديد", "من ملفات الجوال", this::pickBeat));
-            Dialogs.sheet(this, "اختر الإيقاع", items);
-        });
+        card.setOnClickListener(v -> startActivity(new Intent(this, BeatsActivity.class)));
         return card;
-    }
-
-    private void pickBeat() {
-        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-        i.addCategory(Intent.CATEGORY_OPENABLE);
-        i.setType("*/*");
-        i.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"audio/*", "video/*"});
-        i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
-        try { startActivityForResult(i, REQ_BEAT); } catch (RuntimeException e) { Dialogs.toast(this, "ما لقيت تطبيق لاختيار الملفات"); }
-    }
-
-    @Override
-    protected void onActivityResult(int req, int res, Intent data) {
-        super.onActivityResult(req, res, data);
-        if (req != REQ_BEAT || res != RESULT_OK || data == null) return;
-        List<Uri> uris = new ArrayList<>();
-        if (data.getClipData() != null) for (int k = 0; k < data.getClipData().getItemCount(); k++) uris.add(data.getClipData().getItemAt(k).getUri());
-        else if (data.getData() != null) uris.add(data.getData());
-        if (uris.isEmpty()) return;
-        AtomicBoolean cancelled = new AtomicBoolean();
-        Dialogs.ProgressCard card = Dialogs.progress(this, "أضيف الإيقاعات…", () -> cancelled.set(true));
-        new Thread(() -> {
-            String err = null;
-            for (int k = 0; k < uris.size(); k++) {
-                final int kk = k;
-                try {
-                    beats.add(this, uris.get(k), f -> { card.update((kk + f) / uris.size()); return !cancelled.get(); });
-                } catch (Progress.Cancelled e) {
-                    break;
-                } catch (Throwable e) {
-                    err = e.getMessage();
-                }
-            }
-            final String fe = err;
-            runOnUiThread(() -> {
-                card.dismiss();
-                refreshBeats();
-                if (fe != null) Dialogs.message(this, "ما قدرت أضيف كل الملفات", fe);
-            });
-        }, "beats").start();
-    }
-
-    private void refreshBeats() {
-        beatList.removeAllViews();
-        List<BeatStore.Beat> list = beats.list(this);
-        if (list.isEmpty()) {
-            TextView t = Theme.text(this, "أضف إيقاعاتك (MP3 أو WAV أو حتى فيديو) وسجّل عليها.", 13.5f, Theme.TEXT3, false);
-            beatList.addView(t);
-            return;
-        }
-        for (BeatStore.Beat b : list) {
-            LinearLayout row = new LinearLayout(this);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            int pd = Theme.dp(this, 10);
-            row.setPadding(pd, pd, pd, pd);
-            row.setBackground(Theme.rounded(Theme.SURFACE, Theme.dpf(this, 16)));
-            boolean playing = b.id.equals(playingBeat);
-            IconButton play = new IconButton(this, playing ? Icons.STOP : Icons.PLAY, null).color(Theme.ACCENT2)
-                    .background(Theme.alpha(Theme.ACCENT2, 0.15f)).scale(0.42f);
-            play.setOnClickListener(v -> togglePreview(b));
-            row.addView(play, new LinearLayout.LayoutParams(Theme.dp(this, 42), Theme.dp(this, 42)));
-            LinearLayout texts = new LinearLayout(this);
-            texts.setOrientation(LinearLayout.VERTICAL);
-            texts.setPadding(Theme.dp(this, 10), 0, 0, 0);
-            texts.addView(Theme.text(this, b.name, 15, Theme.TEXT, true));
-            texts.addView(Theme.text(this, beatMeta(b), 12, Theme.TEXT2, false));
-            row.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-            TextView rec = Dialogs.button(this, "سجّل عليه", true, () -> startOnBeat(b));
-            row.addView(rec);
-            row.setOnLongClickListener(v -> { beatMenu(b); return true; });
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            lp.bottomMargin = Theme.dp(this, 8);
-            beatList.addView(row, lp);
-        }
-        TextView tip = Theme.text(this, "اضغط مطوّلًا على الإيقاع لإعادة التسمية أو الحذف.", 12, Theme.TEXT3, false);
-        beatList.addView(tip);
-    }
-
-    private static String beatMeta(BeatStore.Beat b) {
-        if (b.pending) return "يتجهّز…";
-        String s = (b.bpm > 0 ? Math.round(b.bpm) + " BPM  •  " : "") + "يتكرر  •  " + Theme.duration(b.length, Project.SAMPLE_RATE);
-        return b.builtin ? s + "  •  مدمج" : s;
-    }
-
-    private void togglePreview(BeatStore.Beat b) {
-        if (b.pending) { Dialogs.toast(this, "الإيقاع يتجهّز، ثواني"); return; }
-        if (b.id.equals(playingBeat)) {
-            preview.stop();
-            playingBeat = null;
-            refreshBeats();
-            return;
-        }
-        int n = (int) Math.min(b.length, 30L * Project.SAMPLE_RATE);
-        float[] buf = new float[n];
-        beats.sources().read(b.id, 0, buf, 0, n);
-        preview.play(buf);
-        playingBeat = b.id;
-        refreshBeats();
-    }
-
-    private void beatMenu(BeatStore.Beat b) {
-        List<Dialogs.Item> items = new ArrayList<>();
-        items.add(new Dialogs.Item(Icons.TRACK, Theme.ACCENT2, "إعادة تسمية", null, () ->
-                Dialogs.input(this, "اسم الإيقاع", b.name, n -> {
-                    try { beats.rename(b, n); } catch (Exception ignored) { }
-                    refreshBeats();
-                })));
-        if (!b.builtin) items.add(new Dialogs.Item(Icons.DELETE, Theme.RED, "حذف من المكتبة", null, () -> {
-            if (BeatStore.usedBy(store, b.id)) {
-                Dialogs.message(this, "مستخدم", "فيه مشاريع تستخدم هذا الإيقاع. احذف المشاريع أول أو خلّه.");
-                return;
-            }
-            beats.delete(b);
-            refreshBeats();
-        }));
-        Dialogs.sheet(this, b.name, items);
-    }
-
-    private void startOnBeat(BeatStore.Beat b) {
-        if (b.pending) { Dialogs.toast(this, "الإيقاع يتجهّز، ثواني"); return; }
-        preview.stop();
-        playingBeat = null;
-        try {
-            Project p = beats.newProject(store, b);
-            open(p.id);
-        } catch (Exception e) {
-            Dialogs.message(this, "خطأ", "ما قدرت أفتح المشروع: " + e.getMessage());
-        }
     }
 
     private View newButton() {

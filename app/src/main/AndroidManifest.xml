@@ -21,6 +21,7 @@
     <category android:name="android.intent.category.LAUNCHER"/>
    </intent-filter>
   </activity>
+  <activity android:name=".BeatsActivity" android:exported="false" android:screenOrientation="portrait"/>
   <activity android:name=".EditorActivity" android:exported="false" android:launchMode="singleTop"
    android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode|density"
    android:windowSoftInputMode="adjustNothing"/>

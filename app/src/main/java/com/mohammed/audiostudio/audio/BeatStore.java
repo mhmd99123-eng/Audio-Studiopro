@@ -98,7 +98,7 @@ public final class BeatStore {
             JSONObject o = new JSONObject(ProjectStore.readText(f));
             Beat b = new Beat();
             b.id = o.getString("id");
-            b.name = o.optString("name", "إيقاع");
+            b.name = cleanName(o.optString("name", "إيقاع"));
             b.added = o.optLong("added");
             b.bpm = (float) o.optDouble("bpm", 0);
             return b;
@@ -127,7 +127,7 @@ public final class BeatStore {
         String id = Importer.importUri(ctx, uri, sources, progress);
         Beat b = new Beat();
         b.id = id;
-        b.name = Importer.displayName(ctx, uri);
+        b.name = cleanName(Importer.displayName(ctx, uri));
         b.added = System.currentTimeMillis();
         b.length = sources.length(id);
         // Tempo from the first minute.
@@ -137,6 +137,17 @@ public final class BeatStore {
         b.bpm = Math.round(Tempo.estimateBpm(x, Project.SAMPLE_RATE) * 10f) / 10f;
         save(b);
         return b;
+    }
+
+    /** Drop download leftovers like "[7E2cnlUEvHc]" or "_7E2cnlUEvHc" and underscores. */
+    static String cleanName(String n) {
+        if (n == null) return "إيقاع";
+        String s = n.replaceAll("\\s*\\[[A-Za-z0-9_-]{6,}\\]\\s*", " ")
+                .replaceAll("_[A-Za-z0-9-]{11}$", "")
+                .replace('_', ' ')
+                .replaceAll("\\s+", " ")
+                .trim();
+        return s.isEmpty() ? "إيقاع" : s;
     }
 
     public void rename(Beat b, String name) throws Exception {
