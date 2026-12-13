@@ -33,6 +33,8 @@ public final class Session {
     public Runnable onTakeCommitted;
     /** Set when the last commit replaced old audio after the take. */
     public boolean lastCommitRemovedAfter;
+    /** Copied audio (clips relative to the copy start), for paste within this project. */
+    public java.util.List<Clip> clipboard;
 
     private Session(Context c, ProjectStore store, Project p) {
         this.store = store;

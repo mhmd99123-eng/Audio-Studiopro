@@ -146,6 +146,37 @@ public final class Edits {
         return d;
     }
 
+    /** Copy of the audio in [a, b) of a track, as clips positioned relative to a. */
+    public static List<Clip> copyRange(Track t, long a, long b) {
+        List<Clip> out = new ArrayList<>();
+        for (Clip c : t.clips) {
+            if (c.end() <= a || c.start >= b) continue;
+            Clip d = c.copy();
+            long s = Math.max(a, c.start), e = Math.min(b, c.end());
+            d.srcStart = c.srcStart + (s - c.start);
+            d.length = e - s;
+            d.start = s - a;
+            if (s > c.start) d.fadeIn = EDGE_FADE;
+            if (e < c.end()) d.fadeOut = EDGE_FADE;
+            d.clampFades();
+            out.add(d);
+        }
+        return out;
+    }
+
+    /** Place copied clips at pos (replacing what is under them). Returns the placed clips. */
+    public static List<Clip> paste(Track t, List<Clip> clip, long pos) {
+        List<Clip> placed = new ArrayList<>();
+        for (Clip c : clip) {
+            Clip d = c.copy();
+            d.id = Ids.next();
+            d.start = pos + c.start;
+            insertOverwrite(t, d);
+            placed.add(d);
+        }
+        return placed;
+    }
+
     /** Clip under a timeline position on a track, or null. */
     public static Clip clipAt(Track t, long pos) {
         Clip best = null;

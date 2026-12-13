@@ -165,4 +165,18 @@ public class DspTest {
         double tOut = Dsp.rms(java.util.Arrays.copyOfRange(y, SR * 2 + SR / 4, SR * 3 - SR / 4));
         assertEquals(tIn, tOut, tIn * 0.1);
     }
+
+    @Test public void echoAndReverbStayStable() {
+        float[] x = new float[SR * 4];
+        for (int i = 0; i < SR / 2; i++) x[i] = (float) (0.5 * Math.sin(2 * Math.PI * 300 * i / SR));
+        float[] e = BlockFx.runArray(new Space.Echo(SR, 400, 0.7f, 0.5f), x, Progress.NONE);
+        float[] r = BlockFx.runArray(new Space.Reverb(SR, 1f, 0.5f), x, Progress.NONE);
+        assertTrue(Dsp.peak(e) < 1.2f && Dsp.peak(r) < 1.2f);
+        // A tail exists after the sound stops, and it decays.
+        double t1 = Dsp.rms(java.util.Arrays.copyOfRange(r, SR / 2 + SR / 10, SR));
+        double t2 = Dsp.rms(java.util.Arrays.copyOfRange(r, SR * 3, SR * 4));
+        assertTrue(t1 > 0.005 && t2 < t1);
+        double e1 = Dsp.rms(java.util.Arrays.copyOfRange(e, SR / 2 + SR / 10, SR));
+        assertTrue(e1 > 0.01);
+    }
 }

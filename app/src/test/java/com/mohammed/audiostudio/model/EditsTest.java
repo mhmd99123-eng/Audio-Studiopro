@@ -77,4 +77,18 @@ public class EditsTest {
         Edits.rippleDeleteTrack(t, 0, 1000);
         assertEquals(10000, t.clips.get(t.clips.size() - 1).start);
     }
+
+    @Test public void copyAndPasteBetweenTracks() {
+        Track a = new Track();
+        a.clips.add(clip("x", 1000, 9000));
+        java.util.List<Clip> copied = Edits.copyRange(a, 3000, 5000);
+        assertEquals(1, copied.size());
+        assertEquals(0, copied.get(0).start);
+        assertEquals(2000, copied.get(0).srcStart);
+        assertEquals(2000, copied.get(0).length);
+        Track b = new Track();
+        Edits.paste(b, copied, 20000);
+        assertEquals(20000, b.clips.get(0).start);
+        assertEquals(22000, b.end());
+    }
 }

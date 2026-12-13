@@ -33,6 +33,8 @@ import com.mohammed.audiostudio.dsp.BlockFx;
 import com.mohammed.audiostudio.audio.Calibrator;
 import com.mohammed.audiostudio.dsp.DeReverb;
 import com.mohammed.audiostudio.dsp.NoiseReduce;
+import com.mohammed.audiostudio.dsp.Space;
+import com.mohammed.audiostudio.ui.WavePicker;
 import com.mohammed.audiostudio.dsp.DeepFilter;
 import com.mohammed.audiostudio.model.ChainConfig;
 import com.mohammed.audiostudio.model.Marker;
@@ -88,7 +90,11 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
     private IconButton micIcon;
     private LevelMeter meter;
     private IconButton playBtn, recBtn, undoBtn, redoBtn;
-    private IconButton selectBtn;
+    private IconButton selectBtn, pasteBtn;
+    private LinearLayout selBar;
+    private View selBarBox;
+    private long playUntil = -1;
+    private boolean resumeAfterScrub;
     private IconButton splitBtn, deleteBtn, rippleBtn, dupBtn, fadeBtn, gainBtn;
     private boolean pendingRecord;
     private boolean latencyHinted;
@@ -279,7 +285,7 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         bar.addView(tool(Icons.WAND, "أدوات", Theme.ACCENT, this::toolsSheet));
         selectBtn = tool(Icons.SILENCE, "تحديد", Theme.TEXT, this::toggleSelectMode);
         bar.addView(selectBtn);
-        splitBtn = tool(Icons.SPLIT, "قص", Theme.TEXT, this::split);
+        splitBtn = tool(Icons.SPLIT, "تقسيم", Theme.TEXT, this::split);
         bar.addView(splitBtn);
         deleteBtn = tool(Icons.DELETE, "حذف", Theme.TEXT, this::delete);
         bar.addView(deleteBtn);
@@ -287,6 +293,8 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         bar.addView(rippleBtn);
         dupBtn = tool(Icons.DUPLICATE, "تكرار", Theme.TEXT, this::duplicate);
         bar.addView(dupBtn);
+        pasteBtn = tool(Icons.IMPORT, "لصق", Theme.TEXT, this::paste);
+        bar.addView(pasteBtn);
         fadeBtn = tool(Icons.FADE, "تلاشي", Theme.TEXT, this::fadeDialog);
         bar.addView(fadeBtn);
         gainBtn = tool(Icons.VOLUME, "مستوى", Theme.TEXT, this::gainDialog);
@@ -295,6 +303,24 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         bar.addView(tool(Icons.PLUS, "علامة", Theme.AMBER, this::addMarker));
         bar.addView(tool(Icons.IMPORT, "استيراد", Theme.TEXT, this::pickImport));
         hs.addView(bar);
+        // Selection actions (shown only while a part is selected)
+        selBar = new LinearLayout(this);
+        selBar.setOrientation(LinearLayout.HORIZONTAL);
+        selBar.setGravity(Gravity.CENTER_VERTICAL);
+        selBar.setBackgroundColor(Theme.alpha(Theme.ACCENT2, 0.10f));
+        selBar.setPadding(Theme.dp(this, 4), Theme.dp(this, 4), Theme.dp(this, 4), Theme.dp(this, 2));
+        selBar.addView(tool(Icons.PLAY, "تشغيل", Theme.ACCENT2, this::playSelection));
+        selBar.addView(tool(Icons.DUPLICATE, "نسخ", Theme.TEXT, this::copySelection));
+        selBar.addView(tool(Icons.SPLIT, "قص", Theme.TEXT, this::cutSelection));
+        selBar.addView(tool(Icons.RIPPLE, "حذف وسحب", Theme.TEXT, this::rippleDelete));
+        selBar.addView(tool(Icons.SILENCE, "كتم", Theme.TEXT, this::silenceRange));
+        selBar.addView(tool(Icons.CLOSE, "إلغاء", Theme.TEXT2, () -> { timeline.clearRange(); updateUi(); }));
+        HorizontalScrollView shs = new HorizontalScrollView(this);
+        shs.setHorizontalScrollBarEnabled(false);
+        shs.addView(selBar);
+        selBarBox = shs;
+        selBarBox.setVisibility(View.GONE);
+        root.addView(selBarBox);
         root.addView(hs);
 
         // Transport
@@ -356,6 +382,9 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         splitBtn.setEnabled(idle);
         deleteBtn.setEnabled(idle && (clip != null || range));
         rippleBtn.setEnabled(idle && range);
+        pasteBtn.setEnabled(idle && session.clipboard != null && !session.clipboard.isEmpty());
+        selBarBox.setVisibility(range && st != AudioEngine.State.RECORDING ? View.VISIBLE : View.GONE);
+        selectBtn.color(timeline.selectMode ? Theme.ACCENT2 : Theme.TEXT).background(timeline.selectMode ? Theme.alpha(Theme.ACCENT2, 0.16f) : 0);
         dupBtn.setEnabled(idle && clip != null);
         fadeBtn.setEnabled(idle && clip != null);
         gainBtn.setEnabled(idle && (clip != null || timeline.selectedTrackOrNull() != null));
@@ -387,6 +416,10 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
             if (engine == null || !engine.isBusy()) { ticking = false; hideCountdown(); updateUi(); return; }
             long pos = engine.position();
             timeText.setText(Theme.time(pos, SR, true));
+            if (playUntil >= 0 && engine.state() == AudioEngine.State.PLAYING && pos >= playUntil) {
+                playUntil = -1;
+                engine.stop();
+            }
             long pre = engine.prerollRemaining();
             if (pre > 0) {
                 countdown.setVisibility(View.VISIBLE);
@@ -449,6 +482,21 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
     }
 
     @Override public void onSelectionChanged() { updateUi(); }
+
+    @Override
+    public void onScrub(long pos) {
+        if (engine.state() == AudioEngine.State.RECORDING) return;
+        if (engine.state() == AudioEngine.State.PLAYING) { engine.stop(); resumeAfterScrub = true; }
+        engine.seek(Math.max(0, pos));
+        timeText.setText(Theme.time(engine.position(), SR, true));
+        timeline.invalidate();
+    }
+
+    @Override
+    public void onScrubEnd() {
+        if (resumeAfterScrub) { resumeAfterScrub = false; engine.play(); startTicking(); }
+        updateUi();
+    }
 
     @Override public void beforeEdit() { history.save(project); }
 
@@ -515,9 +563,58 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
 
     private void toggleSelectMode() {
         timeline.selectMode = !timeline.selectMode;
-        selectBtn.color(timeline.selectMode ? Theme.ACCENT2 : Theme.TEXT).background(timeline.selectMode ? Theme.alpha(Theme.ACCENT2, 0.16f) : 0);
-        Dialogs.toast(this, timeline.selectMode ? "وضع التحديد: اسحب على المسار تحدد جزء. اضغط «تحديد» مرة ثانية للتنقّل" : "رجع التنقّل بالسحب");
+        if (timeline.selectMode) Dialogs.toast(this, "اسحب على المسار وحدد الجزء");
         updateUi();
+    }
+
+    private void playSelection() {
+        if (!timeline.hasRange()) return;
+        if (engine.isBusy()) engine.stop();
+        engine.seek(timeline.selA);
+        playUntil = timeline.selB;
+        engine.play();
+        startTicking();
+        updateUi();
+    }
+
+    private void copySelection() {
+        Track t = selTrack();
+        if (t == null || !timeline.hasRange()) return;
+        session.clipboard = Edits.copyRange(t, timeline.selA, timeline.selB);
+        if (session.clipboard.isEmpty()) { session.clipboard = null; Dialogs.toast(this, "الجزء المحدد فاضي"); return; }
+        Dialogs.toast(this, "تم النسخ ✓ حط المؤشر وين تبي، واختر المسار، واضغط «لصق»");
+        updateUi();
+    }
+
+    private void cutSelection() {
+        Track t = selTrack();
+        if (t == null || !timeline.hasRange()) return;
+        List<Clip> c = Edits.copyRange(t, timeline.selA, timeline.selB);
+        if (c.isEmpty()) { Dialogs.toast(this, "الجزء المحدد فاضي"); return; }
+        session.clipboard = c;
+        history.save(project);
+        Edits.carve(t, timeline.selA, timeline.selB);
+        timeline.clearRange();
+        afterEdit(true);
+        Dialogs.toast(this, "تم القص ✓ اضغط «لصق» وين ما تبي");
+    }
+
+    private void paste() {
+        Track t = selTrack();
+        if (t == null || session.clipboard == null || session.clipboard.isEmpty()) return;
+        long pos = engine.position();
+        history.save(project);
+        List<Clip> placed = Edits.paste(t, session.clipboard, pos);
+        timeline.clearRange();
+        timeline.selectedClipId = placed.size() == 1 ? placed.get(0).id : null;
+        afterEdit(true);
+        long len = 0;
+        for (Clip c : session.clipboard) len = Math.max(len, c.end());
+        timeline.selA = pos;
+        timeline.selB = pos + len;
+        timeline.selectedClipId = null;
+        updateUi();
+        Dialogs.toast(this, "تم اللصق في «" + t.name + "». الجزء محدد، تقدر تحط عليه صدى من «أدوات»");
     }
 
     private void addMarker() {
@@ -852,7 +949,7 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         items.add(new Dialogs.Item(Icons.WAND, Theme.GREEN, "سلسلة القناة ⚡", "كل أدواتك المفضلة بضغطة وحدة", this::chainDialog));
         items.add(Dialogs.Item.header("تنظيف الصوت"));
         items.add(new Dialogs.Item(Icons.WAND, Theme.ACCENT, "إزالة الضوضاء بالذكاء الاصطناعي", "يشيل الضجة والمروحة والمكيف", this::denoiseDialog));
-        items.add(new Dialogs.Item(Icons.GATE, Theme.AMBER, "إزالة الضوضاء بالعينة", "تحدد جزء فيه ضوضاء بس، ويشيلها من الباقي", this::noisePrintDialog));
+        items.add(new Dialogs.Item(Icons.GATE, Theme.AMBER, "إزالة ضوضاء ثابتة (مكيف، مروحة)", "تحدد مكان الضوضاء وتنشال من التسجيل كله", this::noisePrintDialog));
         items.add(new Dialogs.Item(Icons.VOICE, Theme.ACCENT2, "إزالة صدى الغرفة", "يخفف الرنّة والصدى (للصدى الخفيف والمتوسط)", this::dereverbDialog));
         items.add(new Dialogs.Item(Icons.SILENCE, Theme.AMBER, "إزالة الصمت", "يقصّر الفراغات الطويلة بين الكلام", this::silenceDialog));
         items.add(new Dialogs.Item(Icons.FADE, Theme.ACCENT2, "مزيل الصفير (De-esser)", "يخفف حدّة السين والشين والصاد", this::deEsserDialog));
@@ -864,6 +961,7 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         items.add(new Dialogs.Item(Icons.TRACK, Theme.AMBER, "إيكولايزر (EQ)", "باس، وسط، حدّة، وقص الطنين", this::eqDialog));
         items.add(Dialogs.Item.header("تغيير الصوت"));
         items.add(new Dialogs.Item(Icons.VOICE, Theme.ACCENT, "مغيّر الهوية", "صوت طبيعي بس ما يتعرّف عليك", this::voiceDialog));
+        items.add(new Dialogs.Item(Icons.VOICE, Theme.GREEN, "صدى وريفيرب", "صدى، غرفة، قاعة", this::spaceDialog));
         items.add(new Dialogs.Item(Icons.FORWARD, Theme.ACCENT2, "التسريع والتبطيء", "أسرع أو أبطأ بنفس طبقة الصوت", this::tempoDialog));
         if (timeline.hasRange())
             items.add(new Dialogs.Item(Icons.SILENCE, Theme.TEXT2, "كتم الجزء المحدد", "يحوّل الجزء المحدد لصمت", this::silenceRange));
@@ -1133,10 +1231,17 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         box.addView(Dialogs.note(this, "سرعة الإغلاق"));
         box.addView(Dialogs.chips(this, new String[]{"ناعم", "متوسط", "سريع"}, 1, i -> release[0] = i == 0 ? 300f : i == 1 ? 150f : 60f));
         box.addView(Dialogs.note(this, "الحد محسوب تلقائيًا من صوتك (" + Math.round(auto) + " dB)."));
-        if (project.noiseProfile != null) {
-            float fromPrint = new NoiseReduce.Profile(project.noiseProfile).levelDb() + 6f;
-            box.addView(Dialogs.button(this, "خذ الحد من عينة الضوضاء (" + Math.round(fromPrint) + " dB)", false, () -> thr.set(fromPrint)));
-        }
+        box.addView(Dialogs.note(this, "أو حدد مكان الضوضاء على الموجة والحد ينضبط منه:"));
+        WavePicker picker = new WavePicker(this);
+        box.addView(picker, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Theme.dp(this, 90)));
+        final long gFrom = g.from;
+        picker.setListener((a, b) -> {
+            float[] x = FxRunner.render(g.snapshot, gFrom + a, (int) Math.min(b - a, 20L * SR), sources);
+            if (x.length < SR / 10) return;
+            float lvl = Dsp.gainToDb(Dsp.rms(x));
+            if (lvl > -100f) { thr.set(lvl + 6f); Dialogs.toast(this, "ضبطت الحد على " + Math.round(lvl + 6f) + " dB (فوق الضوضاء بـ 6)"); }
+        });
+        loadOverview(g.snapshot, g.from, g.to, picker, null);
         showFx("بوابة الضوضاء", box, g, () -> stream(() -> {
             NoiseGate.Params p = new NoiseGate.Params();
             p.thresholdDb = thr.get();
@@ -1453,93 +1558,149 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         return g;
     }
 
+    /** Overview peaks of a track (for the wave picker), computed in the background. */
+    private void loadOverview(Track snapshot, long from, long to, WavePicker picker, Runnable done) {
+        worker.execute(() -> {
+            int buckets = 400;
+            float[] pk = new float[buckets];
+            long len = to - from;
+            float[] buf = new float[65536];
+            for (long p = 0; p < len; p += buf.length) {
+                int n = (int) Math.min(buf.length, len - p);
+                java.util.Arrays.fill(buf, 0, n, 0f);
+                new com.mohammed.audiostudio.audio.Mixer(sources).addTrack(snapshot, from + p, buf, n, 1f);
+                for (int i = 0; i < n; i++) {
+                    int b = (int) ((p + i) * buckets / len);
+                    float v = Math.abs(buf[i]);
+                    if (b < buckets && v > pk[b]) pk[b] = v;
+                }
+            }
+            runOnUiThread(() -> { picker.setData(pk, len); if (done != null) done.run(); });
+        });
+    }
+
+    /** Quietest 1.5 s of the recording that is not digital silence (relative position), or null. */
+    private long[] quietestPart(Track snapshot, long from, long to) {
+        long len = Math.min(to - from, 120L * SR);
+        float[] x = FxRunner.render(snapshot, from, (int) len, sources);
+        int f = SR / 20, win = 30;
+        int frames = x.length / f;
+        if (frames < win) return frames > 2 ? new long[]{0, (long) frames * f} : null;
+        double[] e = new double[frames];
+        for (int i = 0; i < frames; i++) {
+            double s = 0;
+            for (int k = i * f; k < (i + 1) * f; k++) s += x[k] * x[k];
+            e[i] = s / f;
+        }
+        double best = Double.MAX_VALUE;
+        int at = -1;
+        for (int i = 0; i + win <= frames; i++) {
+            double sum = 0;
+            boolean silent = false;
+            for (int k = i; k < i + win; k++) { sum += e[k]; if (e[k] < 1e-12) silent = true; }
+            if (!silent && sum < best) { best = sum; at = i; }
+        }
+        if (at < 0) return null;
+        return new long[]{(long) at * f, (long) (at + win) * f};
+    }
+
+    /** Remove steady noise: mark where the noise is on the whole recording, then clean everything. */
     private void noisePrintDialog() {
         Track t = selTrack();
         if (t == null) return;
+        final long from = t.firstStart(), to = t.end();
+        if (to <= from) { Dialogs.toast(this, "المسار فاضي"); return; }
+        final Track snap = t.copy();
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        TextView status = Theme.text(this, "", 14, Theme.TEXT, true);
-        Runnable showStatus = () -> status.setText(project.noiseProfile == null
-                ? "١) ما فيه عينة للحين"
-                : "١) العينة جاهزة ✓ (مستوى الضوضاء " + Math.round(new NoiseReduce.Profile(project.noiseProfile).levelDb()) + " dB)");
-        showStatus.run();
-        box.addView(status);
-        box.addView(Dialogs.note(this, timeline.hasRange()
-                ? "عندك جزء محدد. تأكد إن فيه ضوضاء بس (بدون كلام) واضغط «خذ العينة»."
-                : "اضغط زر «تحديد» تحت واسحب على ثانية أو ثنتين فيها ضوضاء بس (بدون كلام)، أو خلّ التطبيق يلقاها لحاله."));
-        LinearLayout sampleRow = new LinearLayout(this);
-        sampleRow.setOrientation(LinearLayout.HORIZONTAL);
-        TextView fromSel = Dialogs.button(this, "خذ العينة من التحديد", true, () -> {
-            if (!timeline.hasRange()) { Dialogs.toast(this, "حدد جزء أول (زر «تحديد»)"); return; }
-            if (timeline.selB - timeline.selA < SR / 2) { Dialogs.toast(this, "التحديد قصير، خلّه نص ثانية على الأقل"); return; }
-            float[] x = FxRunner.render(t.copy(), timeline.selA, (int) Math.min(timeline.selB - timeline.selA, 20L * SR), sources);
-            NoiseReduce.Profile pr = NoiseReduce.learn(x, false);
-            if (pr == null) { Dialogs.toast(this, "الجزء صامت تمامًا، اختر جزء فيه الضجة"); return; }
-            project.noiseProfile = pr.db;
-            save();
-            showStatus.run();
-            Dialogs.toast(this, "أخذت العينة ✓ الحين اختر وين تطبّقها");
+        box.addView(Theme.text(this, "١) حدد مكان الضوضاء", 15, Theme.TEXT, true));
+        box.addView(Dialogs.note(this, "اسحب على الموجة فوق جزء فيه الضجة بس (مثل صوت المكيف بدون كلام). حددت لك أهدى جزء تلقائيًا، وتقدر تغيّره."));
+        WavePicker picker = new WavePicker(this);
+        box.addView(picker, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Theme.dp(this, 110)));
+        TextView pickInfo = Theme.text(this, "", 12.5f, Theme.AMBER, false);
+        pickInfo.setPadding(0, Theme.dp(this, 4), 0, 0);
+        box.addView(pickInfo);
+        picker.setListener((a, b) -> pickInfo.setText("المحدد: " + Theme.time(b - a, SR, true) + (b - a < SR / 2 ? " (قصير، خلّه نص ثانية على الأقل)" : "")));
+        loadOverview(snap, from, to, picker, () -> {
+            long[] q = quietestPart(snap, from, to);
+            if (q != null) { picker.setRange(q[0], q[1]); pickInfo.setText("حددت لك أهدى جزء تلقائيًا (" + Theme.time(q[1] - q[0], SR, true) + ")"); }
         });
-        TextView auto = Dialogs.button(this, "عينة تلقائية", false, () -> {
-            float[] x = FxRunner.render(t.copy(), t.firstStart(), (int) Math.min(t.end() - t.firstStart(), 60L * SR), sources);
-            NoiseReduce.Profile pr = NoiseReduce.learn(x, true);
-            if (pr == null) { Dialogs.toast(this, "ما لقيت ضوضاء أتعلم منها"); return; }
-            project.noiseProfile = pr.db;
-            save();
-            showStatus.run();
-            Dialogs.toast(this, "أخذت العينة من أهدى لحظات التسجيل ✓");
-        });
-        sampleRow.addView(fromSel);
-        sampleRow.addView(new View(this), new LinearLayout.LayoutParams(Theme.dp(this, 8), 1));
-        sampleRow.addView(auto);
-        box.addView(sampleRow);
+        LinearLayout listenRow = new LinearLayout(this);
+        listenRow.setOrientation(LinearLayout.HORIZONTAL);
+        listenRow.setPadding(0, Theme.dp(this, 6), 0, 0);
+        listenRow.addView(Dialogs.button(this, "▶ اسمع الضوضاء المحددة", false, () -> {
+            if (picker.start() < 0) return;
+            int n = (int) Math.min(picker.end() - picker.start(), 5L * SR);
+            preview.play(FxRunner.render(snap, from + picker.start(), n, sources));
+        }));
+        box.addView(listenRow);
 
-        TextView step2 = Theme.text(this, "٢) وين أطبّقها؟", 14, Theme.TEXT, true);
-        step2.setPadding(0, Theme.dp(this, 16), 0, Theme.dp(this, 4));
+        TextView step2 = Theme.text(this, "٢) القوة", 15, Theme.TEXT, true);
+        step2.setPadding(0, Theme.dp(this, 14), 0, 0);
         box.addView(step2);
-        final int[] where = {0};
-        List<String> labels = new ArrayList<>();
-        List<Integer> modes = new ArrayList<>();
-        labels.add("المسار كامل"); modes.add(0);
-        if (timeline.selectedClip() != null) { labels.add("المقطع المحدد"); modes.add(1); }
-        if (timeline.hasRange()) { labels.add("الجزء المحدد"); modes.add(2); }
-        box.addView(Dialogs.chips(this, labels.toArray(new String[0]), 0, i -> where[0] = modes.get(i)));
-
-        Dialogs.Slider amount = new Dialogs.Slider(this, "مقدار الإزالة", 3, 30, 27, 12, v -> Math.round(v) + " dB");
-        Dialogs.Slider sens = new Dialogs.Slider(this, "الحساسية", 0, 15, 30, 6, v -> String.format(java.util.Locale.US, "%.1f dB", v));
+        Dialogs.Slider amount = new Dialogs.Slider(this, "مقدار الإزالة", 3, 30, 27, 15, v -> Math.round(v) + " dB");
         box.addView(amount.view);
-        box.addView(sens.view);
-        box.addView(Dialogs.note(this, "«مقدار الإزالة» كم تنخفض الضوضاء. «الحساسية» أعلى = يشيل أكثر بس ممكن ياكل من الكلام الهادي. ابدأ بـ 12 و 6."));
+        box.addView(Dialogs.note(this, "15 مناسب لأغلب الحالات. لو بقى شي من الضجة ارفعه، ولو حسيت الكلام تأثر نزّله."));
 
-        Supplier<Job> job = () -> {
-            NoiseReduce.Profile pr = new NoiseReduce.Profile(project.noiseProfile);
-            float a = amount.get(), sv = sens.get();
-            return stream(() -> new NoiseReduce(pr, a, sv, SR));
+        Supplier<NoiseReduce.Profile> learn = () -> {
+            if (picker.start() < 0 || picker.end() - picker.start() < SR / 4) return null;
+            float[] x = FxRunner.render(snap, from + picker.start(), (int) Math.min(picker.end() - picker.start(), 20L * SR), sources);
+            return NoiseReduce.learn(x, false);
         };
+        Target whole = new Target();
+        whole.track = t; whole.snapshot = snap; whole.from = from; whole.to = to; whole.label = "«" + t.name + "» كامل";
+        TextView pstatus = Theme.text(this, "", 12.5f, Theme.TEXT2, false);
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setPadding(0, Theme.dp(this, 10), 0, 0);
-        TextView pstatus = Theme.text(this, "", 12.5f, Theme.TEXT2, false);
         row.addView(Dialogs.button(this, "▶ اسمع النتيجة", true, () -> {
-            if (project.noiseProfile == null) { Dialogs.toast(this, "خذ عينة الضوضاء أول"); return; }
-            Target g = targetFor(where[0]);
-            if (g != null) previewRun(g, job.get(), false, pstatus);
+            NoiseReduce.Profile pr = learn.get();
+            if (pr == null) { Dialogs.toast(this, "حدد جزء الضوضاء أول"); return; }
+            float am = amount.get();
+            previewRun(whole, stream(() -> new NoiseReduce(pr, am, 6f, SR)), false, pstatus);
         }));
         row.addView(new View(this), new LinearLayout.LayoutParams(Theme.dp(this, 8), 1));
-        row.addView(Dialogs.button(this, "الأصلي", false, () -> {
-            Target g = targetFor(where[0]);
-            if (g != null) previewRun(g, null, true, pstatus);
-        }));
+        row.addView(Dialogs.button(this, "الأصلي", false, () -> previewRun(whole, null, true, pstatus)));
         row.addView(new View(this), new LinearLayout.LayoutParams(Theme.dp(this, 8), 1));
         row.addView(Dialogs.button(this, "■", false, () -> { preview.stop(); pstatus.setText(""); }));
         box.addView(row);
         box.addView(pstatus);
-        Dialogs.panel(this, "إزالة الضوضاء بالعينة", box, "تطبيق", () -> {
-            if (project.noiseProfile == null) { Dialogs.toast(this, "خذ عينة الضوضاء أول"); return; }
-            Target g = targetFor(where[0]);
-            if (g == null) { Dialogs.toast(this, "المسار فاضي"); return; }
-            apply(g, "جاري إزالة الضوضاء…", job.get());
+        Dialogs.panel(this, "إزالة ضوضاء ثابتة", box, "شيلها من التسجيل كله", () -> {
+            NoiseReduce.Profile pr = learn.get();
+            if (pr == null) { Dialogs.toast(this, "حدد جزء الضوضاء أول"); return; }
+            project.noiseProfile = pr.db;
+            float am = amount.get();
+            apply(whole, "أشيل الضوضاء من التسجيل كله…", stream(() -> new NoiseReduce(pr, am, 6f, SR)));
         }, "إغلاق", null).setOnDismissListener(d -> preview.stop());
+    }
+
+    // ---- echo and reverb
+
+    private void spaceDialog() {
+        Target g = target();
+        if (g == null) return;
+        LinearLayout box = box(g);
+        final int[] kind = {0};
+        Dialogs.Slider mix = new Dialogs.Slider(this, "المقدار", 0, 100, 100, 35, v -> Math.round(v) + "%");
+        Dialogs.Slider size = new Dialogs.Slider(this, "الحجم / الطول", 0, 100, 100, 50, v -> Math.round(v) + "%");
+        box.addView(Dialogs.chips(this, new String[]{"صدى", "غرفة", "قاعة"}, 0, i -> {
+            kind[0] = i;
+            size.set(i == 0 ? 50 : i == 1 ? 25 : 85);
+            mix.set(i == 0 ? 35 : i == 1 ? 25 : 35);
+        }));
+        box.addView(mix.view);
+        box.addView(size.view);
+        box.addView(Dialogs.note(this, "«صدى» يكرر الصوت، و«غرفة» و«قاعة» تعطي إحساس المكان. لو بعد الجزء فراغ في المسار، ذيل الصدى يكمل فيه."));
+        // Let the tail ring out into empty space after the target, if there is any.
+        final long tail = 3L * SR;
+        boolean freeAfter = true;
+        for (Clip c : g.track.clips) if (c.start < g.to + tail && c.end() > g.to) freeAfter = false;
+        if (freeAfter) g.to += tail;
+        showFx("صدى وريفيرب", box, g, () -> stream(() -> {
+            float m = mix.get() / 100f, sz = size.get() / 100f;
+            if (kind[0] == 0) return new Space.Echo(SR, 120f + 480f * sz, 0.2f + 0.5f * sz, m);
+            return new Space.Reverb(SR, kind[0] == 1 ? sz * 0.5f : 0.5f + sz * 0.5f, m);
+        }), "جاري إضافة الصدى…", null);
     }
 
     // ---- room echo

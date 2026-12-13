@@ -40,6 +40,9 @@ public final class TimelineView extends View {
         void onAddTrack();
         void onTrackMenu(int trackIndex);
         void onMarkerTap(com.mohammed.audiostudio.model.Marker m);
+        /** The playhead is being dragged. */
+        void onScrub(long pos);
+        void onScrubEnd();
     }
 
     private enum Mode { NONE, PAN, MOVE, TRIM_L, TRIM_R, SELECT, SEL_A, SEL_B, SCRUB, ZOOM, SELECT_START }
@@ -289,8 +292,26 @@ public final class TimelineView extends View {
         long pos = eng.position();
         float px = xOf(pos);
         if (px >= headerW && px <= w) {
-            paint.setColor(eng.state() == AudioEngine.State.RECORDING ? Theme.RED : Theme.TEXT);
-            c.drawRect(px - 1, rulerH, px + 1, h, paint);
+            int phColor = eng.state() == AudioEngine.State.RECORDING ? Theme.RED : Theme.TEXT;
+            paint.setColor(phColor);
+            float lw = Theme.dpf(getContext(), mode == Mode.SCRUB ? 1.5f : 1f);
+            c.drawRect(px - lw, rulerH, px + lw, h, paint);
+            // Grab knob at the bottom of the timeline
+            float kr = Theme.dpf(getContext(), mode == Mode.SCRUB ? 13 : 10);
+            float ky = h - kr - Theme.dpf(getContext(), 8);
+            paint.setColor(Theme.alpha(phColor, 0.25f));
+            c.drawCircle(px, ky, kr + Theme.dpf(getContext(), 5), paint);
+            paint.setColor(phColor);
+            c.drawCircle(px, ky, kr, paint);
+            paint.setColor(Theme.BG);
+            float ar = kr * 0.45f;
+            path.reset();
+            path.moveTo(px - ar * 0.3f, ky - ar); path.lineTo(px - ar * 1.2f, ky); path.lineTo(px - ar * 0.3f, ky + ar); path.close();
+            c.drawPath(path, paint);
+            path.reset();
+            path.moveTo(px + ar * 0.3f, ky - ar); path.lineTo(px + ar * 1.2f, ky); path.lineTo(px + ar * 0.3f, ky + ar); path.close();
+            c.drawPath(path, paint);
+            paint.setColor(phColor);
             path.reset();
             float s = Theme.dpf(getContext(), 7);
             path.moveTo(px - s, 0);
@@ -559,6 +580,14 @@ public final class TimelineView extends View {
         mode = Mode.NONE;
         pending = Mode.PAN;
         Project p = host.project();
+        // The playhead can be grabbed anywhere along its line (and by its knob).
+        float px = xOf(host.engine().position());
+        if (x >= headerW && Math.abs(x - px) < Theme.dpf(getContext(), 22)
+                && host.engine().state() != AudioEngine.State.RECORDING) {
+            boolean nearHandle = hasRange() && y < rulerH
+                    && (Math.abs(x - xOf(selA)) < Math.abs(x - px) || Math.abs(x - xOf(selB)) < Math.abs(x - px));
+            if (!nearHandle) { pending = Mode.SCRUB; return; }
+        }
         if (y < rulerH) {
             if (hasRange() && Math.abs(x - xOf(selA)) < edgeZone) pending = Mode.SEL_A;
             else if (hasRange() && Math.abs(x - xOf(selB)) < edgeZone) pending = Mode.SEL_B;
@@ -610,8 +639,7 @@ public final class TimelineView extends View {
                 scrollY = (float) clamp(scrollY - dy, 0, maxScrollY());
                 break;
             case SCRUB: {
-                long s = sampleAt(x);
-                host.onSeek(s);
+                host.onScrub(sampleAt(x));
                 break;
             }
             case SELECT:
@@ -684,8 +712,11 @@ public final class TimelineView extends View {
     private void up(boolean cancelled) {
         if (dragClip != null && !cancelled) commitDrag();
         dragClip = null;
+        if (mode == Mode.SCRUB) host.onScrubEnd();
         if (mode == Mode.SELECT || mode == Mode.SEL_A || mode == Mode.SEL_B) {
             if (selB - selA < sr / 50) clearRange();
+            // One selection per press of the "select" button, then back to normal scrolling.
+            if (mode == Mode.SELECT) selectMode = false;
             host.onSelectionChanged();
         }
         mode = Mode.NONE;
