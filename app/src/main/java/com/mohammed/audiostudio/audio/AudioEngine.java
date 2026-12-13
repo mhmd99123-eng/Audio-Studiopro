@@ -222,6 +222,13 @@ public final class AudioEngine {
         AudioRecord rec = createRecorder(audioSource, true);
         boolean isFloat = true;
         if (rec == null) { rec = createRecorder(audioSource, false); isFloat = false; }
+        if (rec == null && audioSource != android.media.MediaRecorder.AudioSource.MIC) {
+            // Some phones do not offer the raw or performance source: fall back to the normal mic.
+            audioSource = android.media.MediaRecorder.AudioSource.MIC;
+            rec = createRecorder(audioSource, true);
+            isFloat = true;
+            if (rec == null) { rec = createRecorder(audioSource, false); isFloat = false; }
+        }
         if (rec == null) {
             error("تعذّر فتح المايك. تأكد من السماح للتطبيق باستخدام المايك.");
             return false;
