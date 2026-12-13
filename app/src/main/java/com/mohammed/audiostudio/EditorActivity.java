@@ -284,6 +284,7 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setPadding(Theme.dp(this, 4), Theme.dp(this, 6), Theme.dp(this, 4), Theme.dp(this, 2));
         bar.addView(tool(Icons.WAND, "أدوات", Theme.ACCENT, this::toolsSheet));
+        bar.addView(tool(Icons.GATE, "الضوضاء", Theme.AMBER, this::noisePrintDialog));
         selectBtn = tool(Icons.SILENCE, "تحديد", Theme.TEXT, this::toggleSelectMode);
         bar.addView(selectBtn);
         splitBtn = tool(Icons.SPLIT, "تقسيم", Theme.TEXT, this::split);
@@ -1026,8 +1027,8 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         List<Dialogs.Item> items = new ArrayList<>();
         items.add(new Dialogs.Item(Icons.WAND, Theme.GREEN, "سلسلة القناة ⚡", "كل أدواتك المفضلة بضغطة وحدة", this::chainDialog));
         items.add(Dialogs.Item.header("تنظيف الصوت"));
-        items.add(new Dialogs.Item(Icons.WAND, Theme.ACCENT, "إزالة الضوضاء بالذكاء الاصطناعي", "يشيل الضجة والمروحة والمكيف", this::denoiseDialog));
-        items.add(new Dialogs.Item(Icons.GATE, Theme.AMBER, "إزالة ضوضاء ثابتة (مكيف، مروحة)", "تحدد مكان الضوضاء وتنشال من التسجيل كله", this::noisePrintDialog));
+        items.add(new Dialogs.Item(Icons.GATE, Theme.AMBER, "إزالة الضوضاء بعينة", "تحدد مكان الضوضاء (مكيف، مروحة) وتنشال من التسجيل كله", this::noisePrintDialog));
+        items.add(new Dialogs.Item(Icons.WAND, Theme.ACCENT, "إزالة الضوضاء بالذكاء الاصطناعي", "تلقائي، للضجة المتغيرة (شارع، ناس)", this::denoiseDialog));
         items.add(new Dialogs.Item(Icons.VOICE, Theme.ACCENT2, "إزالة صدى الغرفة", "يخفف الرنّة والصدى (للصدى الخفيف والمتوسط)", this::dereverbDialog));
         items.add(new Dialogs.Item(Icons.SILENCE, Theme.AMBER, "إزالة الصمت", "يقصّر الفراغات الطويلة بين الكلام", this::silenceDialog));
         items.add(new Dialogs.Item(Icons.FADE, Theme.ACCENT2, "مزيل الصفير (De-esser)", "يخفف حدّة السين والشين والصاد", this::deEsserDialog));
@@ -1296,6 +1297,7 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         Dialogs.Slider strength = new Dialogs.Slider(this, "القوة", 0, 100, 100, project.denoiseStrength * 100, v -> Math.round(v) + "%");
         box.addView(strength.view);
         box.addView(Dialogs.note(this, "100% ينظّف بالكامل. لو حسيت الصوت صار «مكتوم» نزّلها شوي (80–90%)."));
+        box.addView(Dialogs.button(this, "أو حدد عينة الضوضاء بنفسك ←", false, () -> { preview.stop(); noisePrintDialog(); }));
         showFx("إزالة الضوضاء", box, g,
                 () -> stream(() -> new DeepFilter(loadDenoiseModel(), strength.get() / 100f, threads())),
                 "جاري تنظيف الصوت…", () -> project.denoiseStrength = strength.get() / 100f);
