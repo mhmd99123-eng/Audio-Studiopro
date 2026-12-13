@@ -1,0 +1,4 @@
+[
+ {"id": "builtin_arabi", "file": "beats/arabi.opus", "name": "إيقاع عربي بطيء", "bpm": 130.0},
+ {"id": "builtin_rumba", "file": "beats/rumba.opus", "name": "رومبا بطيء", "bpm": 116.0}
+]

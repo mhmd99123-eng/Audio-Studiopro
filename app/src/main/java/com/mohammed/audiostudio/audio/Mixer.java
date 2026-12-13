@@ -64,8 +64,32 @@ public final class Mixer {
         }
     }
 
-    /** Add one track (clip gains and fades applied) scaled by gain. */
+    /** Add one track (clip gains and fades applied) scaled by gain. Looping tracks repeat. */
     public void addTrack(Track t, long pos, float[] out, int n, float gain) {
+        long len = t.loopLength();
+        if (len <= 0) { addTrackOnce(t, pos, out, n, gain); return; }
+        int done = 0;
+        while (done < n) {
+            long p = pos + done;
+            long local = Math.floorMod(p, len);
+            int count = (int) Math.min(n - done, len - local);
+            if (p < 0) count = (int) Math.min(n - done, -p);   // nothing before the start
+            if (p >= 0) addTrackOnceAt(t, local, out, done, count, gain);
+            done += count;
+        }
+    }
+
+    private float[] loopTmp = new float[4096];
+
+    private void addTrackOnceAt(Track t, long pos, float[] out, int off, int n, float gain) {
+        if (off == 0) { addTrackOnce(t, pos, out, n, gain); return; }
+        if (loopTmp.length < n) loopTmp = new float[n];
+        java.util.Arrays.fill(loopTmp, 0, n, 0f);
+        addTrackOnce(t, pos, loopTmp, n, gain);
+        for (int i = 0; i < n; i++) out[off + i] += loopTmp[i];
+    }
+
+    private void addTrackOnce(Track t, long pos, float[] out, int n, float gain) {
         long end = pos + n;
         for (Clip c : t.clips) {
             if (c.end() <= pos || c.start >= end) continue;

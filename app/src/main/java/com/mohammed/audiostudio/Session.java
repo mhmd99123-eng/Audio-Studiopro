@@ -40,7 +40,7 @@ public final class Session {
         this.store = store;
         this.project = p;
         this.prefs = new Prefs(c);
-        sources = new Sources(store.sourcesDir(p.id));
+        sources = new Sources(store.sourcesDir(p.id), new java.io.File(c.getFilesDir(), "beats"));
         engine = new AudioEngine(sources);
         engine.setOrphanHandler(this::commit);
         engine.projectChanged(p);

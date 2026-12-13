@@ -39,14 +39,28 @@ public final class Importer {
         return "ملف";
     }
 
+    interface DataSource { void set(MediaExtractor ex) throws IOException; }
+
     /** Returns the new source id. */
     public static String importUri(Context ctx, Uri uri, Sources sources, Progress progress) throws IOException {
+        return decode(ctx, ex -> ex.setDataSource(ctx, uri, null), sources, Ids.next(), progress);
+    }
+
+    /** Decode an audio file shipped inside the app (stored uncompressed in the APK). */
+    public static String importAsset(Context ctx, String path, Sources sources, String id, Progress progress) throws IOException {
+        try (android.content.res.AssetFileDescriptor afd = ctx.getAssets().openFd(path)) {
+            return decode(ctx, ex -> ex.setDataSource(afd.getFileDescriptor(), afd.getStartOffset(), afd.getLength()),
+                    sources, id, progress);
+        }
+    }
+
+    private static String decode(Context ctx, DataSource source, Sources sources, String id, Progress progress) throws IOException {
         File tmp = new File(ctx.getCacheDir(), "import-" + Ids.next() + ".f32");
         MediaExtractor ex = new MediaExtractor();
         MediaCodec codec = null;
         int rate;
         try {
-            ex.setDataSource(ctx, uri, null);
+            source.set(ex);
             int trackIndex = -1;
             MediaFormat fmt = null;
             for (int i = 0; i < ex.getTrackCount(); i++) {
@@ -126,7 +140,6 @@ public final class Importer {
             ex.release();
         }
 
-        String id = Ids.next();
         try {
             if (tmp.length() == 0) throw new IOException("ما قدرت أقرأ الصوت من الملف");
             try (RandomAccessFile raf = new RandomAccessFile(tmp, "r"); FileChannel ch = raf.getChannel();

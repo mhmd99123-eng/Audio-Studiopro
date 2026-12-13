@@ -58,10 +58,19 @@ public final class Project {
         }
     }
 
+    /** Length of the project. Looping tracks do not count, unless nothing else has audio. */
     public long duration() {
-        long e = 0;
-        for (Track t : tracks) e = Math.max(e, t.end());
-        return e;
+        long e = 0, loops = 0;
+        for (Track t : tracks) {
+            if (t.loop) loops = Math.max(loops, t.end());
+            else e = Math.max(e, t.end());
+        }
+        return e > 0 ? e : loops;
+    }
+
+    public boolean hasLoops() {
+        for (Track t : tracks) if (t.loop && !t.clips.isEmpty()) return true;
+        return false;
     }
 
     public boolean anySolo() {

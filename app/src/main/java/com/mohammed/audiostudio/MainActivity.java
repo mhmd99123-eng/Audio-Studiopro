@@ -48,6 +48,11 @@ public final class MainActivity extends Activity {
         super.onCreate(b);
         store = new ProjectStore(getFilesDir());
         beats = new BeatStore(this);
+        // Prepare the beats that ship with the app (first launch only takes a few seconds).
+        new Thread(() -> {
+            beats.ensureBuiltins(this, Progress.NONE);
+            runOnUiThread(this::refreshBeats);
+        }, "builtin-beats").start();
         getWindow().setStatusBarColor(Theme.BG);
         getWindow().setNavigationBarColor(Theme.BG);
 
@@ -135,11 +140,11 @@ public final class MainActivity extends Activity {
         texts.addView(Theme.text(this, "الإيقاع بمسار وصوتك بمسار، وتسمعه بالسماعة", 13, 0xCCFFFFFF, false));
         card.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         card.setOnClickListener(v -> {
-            List<BeatStore.Beat> list = beats.list();
+            List<BeatStore.Beat> list = beats.list(this);
             if (list.isEmpty()) { pickBeat(); return; }
             List<Dialogs.Item> items = new ArrayList<>();
             for (BeatStore.Beat b : list)
-                items.add(new Dialogs.Item(Icons.VOICE, Theme.ACCENT2, b.name, Theme.duration(b.length, Project.SAMPLE_RATE), () -> startOnBeat(b)));
+                items.add(new Dialogs.Item(Icons.VOICE, Theme.ACCENT2, b.name, beatMeta(b), () -> startOnBeat(b)));
             items.add(new Dialogs.Item(Icons.PLUS, Theme.TEXT2, "إضافة إيقاع جديد", "من ملفات الجوال", this::pickBeat));
             Dialogs.sheet(this, "اختر الإيقاع", items);
         });
@@ -188,7 +193,7 @@ public final class MainActivity extends Activity {
 
     private void refreshBeats() {
         beatList.removeAllViews();
-        List<BeatStore.Beat> list = beats.list();
+        List<BeatStore.Beat> list = beats.list(this);
         if (list.isEmpty()) {
             TextView t = Theme.text(this, "أضف إيقاعاتك (MP3 أو WAV أو حتى فيديو) وسجّل عليها.", 13.5f, Theme.TEXT3, false);
             beatList.addView(t);
@@ -210,7 +215,7 @@ public final class MainActivity extends Activity {
             texts.setOrientation(LinearLayout.VERTICAL);
             texts.setPadding(Theme.dp(this, 10), 0, 0, 0);
             texts.addView(Theme.text(this, b.name, 15, Theme.TEXT, true));
-            texts.addView(Theme.text(this, Theme.duration(b.length, Project.SAMPLE_RATE), 12, Theme.TEXT2, false));
+            texts.addView(Theme.text(this, beatMeta(b), 12, Theme.TEXT2, false));
             row.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
             TextView rec = Dialogs.button(this, "سجّل عليه", true, () -> startOnBeat(b));
             row.addView(rec);
@@ -223,7 +228,14 @@ public final class MainActivity extends Activity {
         beatList.addView(tip);
     }
 
+    private static String beatMeta(BeatStore.Beat b) {
+        if (b.pending) return "يتجهّز…";
+        String s = (b.bpm > 0 ? Math.round(b.bpm) + " BPM  •  " : "") + "يتكرر  •  " + Theme.duration(b.length, Project.SAMPLE_RATE);
+        return b.builtin ? s + "  •  مدمج" : s;
+    }
+
     private void togglePreview(BeatStore.Beat b) {
+        if (b.pending) { Dialogs.toast(this, "الإيقاع يتجهّز، ثواني"); return; }
         if (b.id.equals(playingBeat)) {
             preview.stop();
             playingBeat = null;
@@ -245,7 +257,11 @@ public final class MainActivity extends Activity {
                     try { beats.rename(b, n); } catch (Exception ignored) { }
                     refreshBeats();
                 })));
-        items.add(new Dialogs.Item(Icons.DELETE, Theme.RED, "حذف من المكتبة", "المشاريع اللي تستخدمه ما تتأثر", () -> {
+        if (!b.builtin) items.add(new Dialogs.Item(Icons.DELETE, Theme.RED, "حذف من المكتبة", null, () -> {
+            if (BeatStore.usedBy(store, b.id)) {
+                Dialogs.message(this, "مستخدم", "فيه مشاريع تستخدم هذا الإيقاع. احذف المشاريع أول أو خلّه.");
+                return;
+            }
             beats.delete(b);
             refreshBeats();
         }));
@@ -253,6 +269,7 @@ public final class MainActivity extends Activity {
     }
 
     private void startOnBeat(BeatStore.Beat b) {
+        if (b.pending) { Dialogs.toast(this, "الإيقاع يتجهّز، ثواني"); return; }
         preview.stop();
         playingBeat = null;
         try {

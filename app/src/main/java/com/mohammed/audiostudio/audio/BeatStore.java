@@ -4,29 +4,33 @@ import android.content.Context;
 import android.net.Uri;
 
 import com.mohammed.audiostudio.dsp.Progress;
+import com.mohammed.audiostudio.dsp.Tempo;
 import com.mohammed.audiostudio.model.Clip;
-import com.mohammed.audiostudio.model.Edits;
 import com.mohammed.audiostudio.model.Ids;
 import com.mohammed.audiostudio.model.Project;
 import com.mohammed.audiostudio.model.Track;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.File;
-import java.io.FileInputStream;
-import java.io.FileOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
-import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
-/** The beat library: beats decoded once and reused in many projects. */
+/**
+ * The beat library: the beats that ship with the app plus the ones the user adds. Beats are
+ * decoded once into files/beats and projects use them from there without copying.
+ */
 public final class BeatStore {
     public static final class Beat {
-        public String id, name;
+        public String id, name, asset;
         public long length, added;
+        public float bpm;
+        public boolean builtin;
+        /** Shipped beat that has not been decoded yet. */
+        public boolean pending;
     }
 
     private final File dir;
@@ -39,24 +43,84 @@ public final class BeatStore {
         sources = new Sources(dir);
     }
 
+    public static File dir(Context c) { return new File(c.getFilesDir(), "beats"); }
+
     public Sources sources() { return sources; }
 
-    public List<Beat> list() {
+    /** Beats that ship inside the app (from assets/beats/beats.json). */
+    private static List<Beat> builtins(Context c) {
         List<Beat> out = new ArrayList<>();
+        try (java.io.InputStream in = c.getAssets().open("beats/beats.json")) {
+            byte[] b = new byte[in.available() + 4096];
+            int n = 0, r;
+            while ((r = in.read(b, n, b.length - n)) > 0) n += r;
+            JSONArray a = new JSONArray(new String(b, 0, n, java.nio.charset.StandardCharsets.UTF_8));
+            for (int i = 0; i < a.length(); i++) {
+                JSONObject o = a.getJSONObject(i);
+                Beat bt = new Beat();
+                bt.id = o.getString("id");
+                bt.name = o.optString("name", "إيقاع");
+                bt.asset = o.getString("file");
+                bt.bpm = (float) o.optDouble("bpm", 0);
+                bt.builtin = true;
+                out.add(bt);
+            }
+        } catch (Exception ignored) { }
+        return out;
+    }
+
+    public List<Beat> list(Context c) {
+        List<Beat> out = new ArrayList<>();
+        // Built-ins first, in their order.
+        for (Beat b : builtins(c)) {
+            b.length = sources.length(b.id);
+            b.pending = b.length == 0;
+            Beat saved = readMeta(new File(dir, b.id + ".json"));
+            if (saved != null && saved.name != null) b.name = saved.name;
+            out.add(b);
+        }
+        List<Beat> user = new ArrayList<>();
         File[] files = dir.listFiles((d, n) -> n.endsWith(".json"));
         if (files != null) for (File f : files) {
-            try {
-                JSONObject o = new JSONObject(ProjectStore.readText(f));
-                Beat b = new Beat();
-                b.id = o.getString("id");
-                b.name = o.optString("name", "إيقاع");
-                b.added = o.optLong("added");
-                b.length = sources.length(b.id);
-                if (b.length > 0) out.add(b);
-            } catch (Exception ignored) { }
+            Beat b = readMeta(f);
+            if (b == null || b.id.startsWith("builtin_")) continue;
+            b.length = sources.length(b.id);
+            if (b.length > 0) user.add(b);
         }
-        Collections.sort(out, (a, b) -> Long.compare(b.added, a.added));
+        Collections.sort(user, (a, b) -> Long.compare(b.added, a.added));
+        out.addAll(user);
         return out;
+    }
+
+    private static Beat readMeta(File f) {
+        if (!f.exists()) return null;
+        try {
+            JSONObject o = new JSONObject(ProjectStore.readText(f));
+            Beat b = new Beat();
+            b.id = o.getString("id");
+            b.name = o.optString("name", "إيقاع");
+            b.added = o.optLong("added");
+            b.bpm = (float) o.optDouble("bpm", 0);
+            return b;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** Decode shipped beats that are not ready yet. Safe to call often. */
+    public void ensureBuiltins(Context c, Progress progress) {
+        List<Beat> list = builtins(c);
+        for (int i = 0; i < list.size(); i++) {
+            Beat b = list.get(i);
+            if (sources.length(b.id) > 0) continue;
+            final int k = i;
+            try {
+                Importer.importAsset(c, b.asset, sources, b.id, f -> progress.update((k + f) / list.size()));
+            } catch (Exception ignored) {
+                //noinspection ResultOfMethodCallIgnored
+                sources.file(b.id).delete();
+            }
+        }
     }
 
     public Beat add(Context ctx, Uri uri, Progress progress) throws Exception {
@@ -66,6 +130,11 @@ public final class BeatStore {
         b.name = Importer.displayName(ctx, uri);
         b.added = System.currentTimeMillis();
         b.length = sources.length(id);
+        // Tempo from the first minute.
+        int n = (int) Math.min(b.length, 60L * Project.SAMPLE_RATE);
+        float[] x = new float[n];
+        sources.read(id, 0, x, 0, n);
+        b.bpm = Math.round(Tempo.estimateBpm(x, Project.SAMPLE_RATE) * 10f) / 10f;
         save(b);
         return b;
     }
@@ -80,44 +149,40 @@ public final class BeatStore {
         o.put("id", b.id);
         o.put("name", b.name);
         o.put("added", b.added);
+        o.put("bpm", b.bpm);
         ProjectStore.writeText(new File(dir, b.id + ".json"), o.toString());
     }
 
     public void delete(Beat b) {
+        if (b.builtin) return;
         for (String ext : new String[]{".json", ".f32", ".pk"}) //noinspection ResultOfMethodCallIgnored
             new File(dir, b.id + ext).delete();
     }
 
-    /** New project with the beat on its own track and an empty track for the voice. */
+    /** New project: the beat (looping) on its own track and an empty track for you. */
     public Project newProject(ProjectStore store, Beat b) throws IOException {
         Project p = Project.create(b.name);
         p.beatMode = true;
         Track beat = p.tracks.get(0);
         beat.name = "الإيقاع";
-        Track voice = p.addTrack("صوتك");
-        String src = Ids.next();
-        File sd = store.sourcesDir(p.id);
-        //noinspection ResultOfMethodCallIgnored
-        sd.mkdirs();
-        copy(sources.file(b.id), new File(sd, src + ".f32"));
-        File pk = sources.peakFile(b.id);
-        if (pk.exists()) copy(pk, new File(sd, src + ".pk"));
+        beat.loop = true;
+        beat.bpm = b.bpm;
+        beat.beatSrc = b.id;
+        p.addTrack("صوتك");
         Clip c = new Clip();
         c.id = Ids.next();
-        c.src = src;
+        c.src = b.id;            // read from the shared beat library, no copy
         c.length = b.length;
-        c.fadeIn = Edits.EDGE_FADE;
-        c.fadeOut = Edits.EDGE_FADE;
+        c.fadeIn = 0;
+        c.fadeOut = 0;
         beat.clips.add(c);
         store.save(p);
         return p;
     }
 
-    private static void copy(File a, File b) throws IOException {
-        try (InputStream in = new FileInputStream(a); OutputStream out = new FileOutputStream(b)) {
-            byte[] buf = new byte[1 << 16];
-            int n;
-            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
-        }
+    /** True when a project still needs this beat file (so it should not be deleted). */
+    public static boolean usedBy(ProjectStore store, String beatId) {
+        for (Project p : store.list()) if (p.usedSources().contains(beatId)) return true;
+        return false;
     }
 }

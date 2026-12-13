@@ -248,6 +248,21 @@ public final class TimelineView extends View {
                 }
                 drawClip(c, cl, top, color, cl.id.equals(selectedClipId) && i == selectedTrack, audible ? 1f : 0.45f);
             }
+            // Looping tracks: show the repeats faintly up to the right edge.
+            long loopLen = t.loopLength();
+            if (loopLen > 0) {
+                long k0 = Math.max(1, (long) Math.floor(viewStart / loopLen));
+                for (long k = k0; xOf(k * loopLen) < w && k < k0 + 2000; k++) {
+                    for (Clip cl : t.clips) {
+                        Clip ghost = cl.copy();
+                        ghost.start += k * loopLen;
+                        drawClip(c, ghost, top, color, false, 0.4f);
+                    }
+                    paint.setColor(Theme.alpha(color, 0.8f));
+                    float lx = xOf(k * loopLen);
+                    if (lx > headerW) c.drawRect(lx - 1, top + Theme.dpf(getContext(), 4), lx + 1, top + laneH - Theme.dpf(getContext(), 4), paint);
+                }
+            }
             if (t.id.equals(recTrack)) drawRecording(c, eng, top);
         }
         // Clip being dragged
@@ -460,6 +475,13 @@ public final class TimelineView extends View {
                 name = name + "…";
             }
             c.drawText(name, pad, top + pad + text.getTextSize(), text);
+            if (t.loop || t.click) {
+                small.setColor(Theme.alpha(color, 0.9f));
+                small.setTextAlign(Paint.Align.LEFT);
+                String tag = t.click ? "مترونوم" : "↻ يتكرر";
+                if (t.bpm > 0) tag += "  " + Math.round(t.bpm * t.tempo);
+                c.drawText(tag, pad, top + pad + text.getTextSize() + small.getTextSize() + Theme.dpf(getContext(), 4), small);
+            }
             if (i == selectedTrack) {
                 paint.setColor(t.id.equals(recTrack) ? Theme.RED : Theme.ACCENT);
                 Icons.draw(c, Icons.MIC, headerW - pad - Theme.dpf(getContext(), 7), top + pad + text.getTextSize() * 0.6f, Theme.dpf(getContext(), 15), paint);

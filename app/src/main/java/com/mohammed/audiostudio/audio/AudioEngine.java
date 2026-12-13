@@ -50,6 +50,7 @@ public final class AudioEngine {
     private final Handler main = new Handler(Looper.getMainLooper());
     private volatile List<Track> snapshot = Collections.emptyList();
     private volatile long duration;
+    private volatile boolean hasLoops;
     private volatile Listener listener;
 
     private volatile State state = State.IDLE;
@@ -84,6 +85,7 @@ public final class AudioEngine {
         for (Track t : p.tracks) copy.add(t.copy());
         snapshot = Collections.unmodifiableList(copy);
         duration = p.duration();
+        hasLoops = p.hasLoops();
     }
 
     public State state() { return state; }
@@ -180,7 +182,7 @@ public final class AudioEngine {
                 int w = t.write(buf, 0, BLOCK, AudioTrack.WRITE_BLOCKING);
                 if (w < 0) break;
                 pos += BLOCK;
-                if (stopAtEnd && pos > duration + SR / 5) {
+                if (stopAtEnd && !hasLoops && pos > duration + SR / 5) {
                     // Let the buffer drain, then stop.
                     main.post(this::stop);
                     break;

@@ -179,4 +179,29 @@ public class DspTest {
         double e1 = Dsp.rms(java.util.Arrays.copyOfRange(e, SR / 2 + SR / 10, SR));
         assertTrue(e1 > 0.01);
     }
+
+    @Test public void metronomeTempoIsDetected() {
+        float[] bar = Tempo.metronomeBar(SR, 100, 4);
+        float[] x = new float[bar.length * 30];
+        for (int i = 0; i < 30; i++) System.arraycopy(bar, 0, x, i * bar.length, bar.length);
+        assertEquals(100f, Tempo.estimateBpm(x, SR), 1.5f);
+    }
+
+    @Test public void loopTempoChangeIsSeamless() {
+        float[] bar = Tempo.metronomeBar(SR, 120, 4);
+        float[] loop = new float[bar.length * 4];
+        // Start the loop between clicks so the boundary is not on a transient.
+        int rot = bar.length / 8;
+        for (int i = 0; i < loop.length; i++) loop[i] = bar[(i + rot) % bar.length];
+        for (int i = 0; i < loop.length; i++) loop[i] += (float) (0.1 * Math.sin(2 * Math.PI * 110 * i / SR));
+        float[] y = Tempo.changeLoop(loop, SR, 1.25, 0, true);
+        assertEquals(Math.round(loop.length / 1.25), y.length);
+        double avg = 0;
+        for (int i = 1; i < y.length; i++) avg += Math.abs(y[i] - y[i - 1]);
+        avg /= y.length;
+        assertTrue(Math.abs(y[0] - y[y.length - 1]) < avg * 4 + 0.01);
+        float[] t2 = new float[y.length * 4];
+        for (int i = 0; i < 4; i++) System.arraycopy(y, 0, t2, i * y.length, y.length);
+        assertEquals(150f, Tempo.estimateBpm(t2, SR), 3f);
+    }
 }

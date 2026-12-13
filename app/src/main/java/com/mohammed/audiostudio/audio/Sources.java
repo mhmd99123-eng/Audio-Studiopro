@@ -34,8 +34,14 @@ public final class Sources {
     private final java.util.Set<String> pending = new java.util.HashSet<>();
     private volatile PeaksListener listener;
 
-    public Sources(File dir) {
+    /** Read-only folder of shared sources (the beat library), or null. */
+    private final File shared;
+
+    public Sources(File dir) { this(dir, null); }
+
+    public Sources(File dir, File shared) {
         this.dir = dir;
+        this.shared = shared;
         if (!dir.exists()) //noinspection ResultOfMethodCallIgnored
             dir.mkdirs();
     }
@@ -44,12 +50,26 @@ public final class Sources {
 
     public void setListener(PeaksListener l) { listener = l; }
 
-    public File file(String id) { return new File(dir, id + ".f32"); }
+    public File file(String id) {
+        File f = new File(dir, id + ".f32");
+        if (!f.exists() && shared != null) {
+            File g = new File(shared, id + ".f32");
+            if (g.exists()) return g;
+        }
+        return f;
+    }
 
-    public File peakFile(String id) { return new File(dir, id + ".pk"); }
+    public File peakFile(String id) {
+        File f = new File(dir, id + ".pk");
+        if (!f.exists() && shared != null && !new File(dir, id + ".f32").exists()) {
+            File g = new File(shared, id + ".pk");
+            if (g.exists() || new File(shared, id + ".f32").exists()) return g;
+        }
+        return f;
+    }
 
     public SourceWriter newWriter(String id) throws IOException {
-        return new SourceWriter(file(id), peakFile(id));
+        return new SourceWriter(new File(dir, id + ".f32"), new File(dir, id + ".pk"));
     }
 
     /** Register a writer that is still recording, so the waveform can be drawn live. */

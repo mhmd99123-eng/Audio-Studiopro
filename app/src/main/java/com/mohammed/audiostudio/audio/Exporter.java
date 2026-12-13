@@ -57,6 +57,10 @@ public final class Exporter {
     public static Result export(Context ctx, List<Track> tracks, Sources sources, long from, long to,
                                 String baseName, Format format, float targetLufs, Progress progress) throws IOException {
         if (to <= from) throw new IOException("ما فيه صوت للتصدير");
+        // The metronome is for you, not for the listeners.
+        List<Track> kept = new java.util.ArrayList<>();
+        for (Track t : tracks) if (!t.click) kept.add(t);
+        tracks = kept;
         long total = to - from;
         File mix = new File(ctx.getCacheDir(), "mix-" + Ids.next() + ".f32");
         File limited = new File(ctx.getCacheDir(), "lim-" + Ids.next() + ".f32");

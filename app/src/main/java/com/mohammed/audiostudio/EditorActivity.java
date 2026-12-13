@@ -34,6 +34,7 @@ import com.mohammed.audiostudio.audio.Calibrator;
 import com.mohammed.audiostudio.dsp.DeReverb;
 import com.mohammed.audiostudio.dsp.NoiseReduce;
 import com.mohammed.audiostudio.dsp.Space;
+import com.mohammed.audiostudio.dsp.Tempo;
 import com.mohammed.audiostudio.ui.WavePicker;
 import com.mohammed.audiostudio.dsp.DeepFilter;
 import com.mohammed.audiostudio.model.ChainConfig;
@@ -90,7 +91,7 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
     private IconButton micIcon;
     private LevelMeter meter;
     private IconButton playBtn, recBtn, undoBtn, redoBtn;
-    private IconButton selectBtn, pasteBtn;
+    private IconButton selectBtn, pasteBtn, beatBtn;
     private LinearLayout selBar;
     private View selBarBox;
     private long playUntil = -1;
@@ -299,6 +300,12 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         bar.addView(fadeBtn);
         gainBtn = tool(Icons.VOLUME, "مستوى", Theme.TEXT, this::gainDialog);
         bar.addView(gainBtn);
+        beatBtn = tool(Icons.VOICE, "الإيقاع", Theme.ACCENT2, () -> {
+            Track bt = firstLoopTrack();
+            if (bt == null) { Dialogs.toast(this, "ما فيه مسار إيقاع"); return; }
+            beatPanel(bt);
+        });
+        bar.addView(beatBtn);
         bar.addView(tool(Icons.LEVEL, "الميكسر", Theme.TEXT, this::mixerPanel));
         bar.addView(tool(Icons.PLUS, "علامة", Theme.AMBER, this::addMarker));
         bar.addView(tool(Icons.IMPORT, "استيراد", Theme.TEXT, this::pickImport));
@@ -383,6 +390,7 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         deleteBtn.setEnabled(idle && (clip != null || range));
         rippleBtn.setEnabled(idle && range);
         pasteBtn.setEnabled(idle && session.clipboard != null && !session.clipboard.isEmpty());
+        beatBtn.setVisibility(firstLoopTrack() != null && !firstLoopTrack().click ? View.VISIBLE : View.GONE);
         selBarBox.setVisibility(range && st != AudioEngine.State.RECORDING ? View.VISIBLE : View.GONE);
         selectBtn.color(timeline.selectMode ? Theme.ACCENT2 : Theme.TEXT).background(timeline.selectMode ? Theme.alpha(Theme.ACCENT2, 0.16f) : 0);
         dupBtn.setEnabled(idle && clip != null);
@@ -529,6 +537,16 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
             Dialogs.Slider s = new Dialogs.Slider(this, "مستوى صوت المسار", -24, 12, 72, t.gainDb, v -> fmtDb(v));
             Dialogs.panel(this, t.name, s.view, "تم", () -> { history.save(project); t.gainDb = s.get(); afterEdit(true); }, null, null);
         }));
+        if (t.loop && !t.click || t.beatSrc != null)
+            items.add(new Dialogs.Item(Icons.FORWARD, Theme.ACCENT2, "سرعة ونغمة الإيقاع",
+                    t.bpm > 0 ? Math.round(t.bpm * t.tempo) + " BPM" : null, () -> beatPanel(t)));
+        if (t.click) items.add(new Dialogs.Item(Icons.LEVEL, Theme.AMBER, "إعدادات المترونوم", null, this::metronomeDialog));
+        items.add(new Dialogs.Item(Icons.REDO, t.loop ? Theme.GREEN : Theme.TEXT2,
+                t.loop ? "التكرار: شغّال" : "خلّه يتكرر", "المسار يعيد نفسه لين توقف", () -> {
+                    history.save(project);
+                    t.loop = !t.loop;
+                    afterEdit(true);
+                }));
         items.add(new Dialogs.Item(Icons.FADE, t.duck ? Theme.GREEN : Theme.TEXT2,
                 t.duck ? "الخفض التلقائي: شغّال" : "خفض تلقائي وقت الكلام",
                 "للموسيقى: تنخفض لحالها لما تتكلم", () -> { history.save(project); t.duck = !t.duck; afterEdit(true);
@@ -965,6 +983,11 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         items.add(new Dialogs.Item(Icons.FORWARD, Theme.ACCENT2, "التسريع والتبطيء", "أسرع أو أبطأ بنفس طبقة الصوت", this::tempoDialog));
         if (timeline.hasRange())
             items.add(new Dialogs.Item(Icons.SILENCE, Theme.TEXT2, "كتم الجزء المحدد", "يحوّل الجزء المحدد لصمت", this::silenceRange));
+        items.add(Dialogs.Item.header("للموسيقيين"));
+        items.add(new Dialogs.Item(Icons.LEVEL, Theme.AMBER, "مترونوم", "نقرات على السرعة اللي تبيها، ما تطلع في التصدير", this::metronomeDialog));
+        Track lt = firstLoopTrack();
+        if (lt != null && !lt.click)
+            items.add(new Dialogs.Item(Icons.FORWARD, Theme.ACCENT2, "سرعة ونغمة الإيقاع", "غيّر الـ BPM والنغمة ويبقى يتكرر", () -> beatPanel(lt)));
         items.add(Dialogs.Item.header("المشروع"));
         items.add(new Dialogs.Item(Icons.IMPORT, Theme.TEXT2, "استيراد ملفات صوت", "صوت أو فيديو، ملف أو أكثر", this::pickImport));
         items.add(new Dialogs.Item(Icons.PLUS, Theme.TEXT2, "مسار جديد", null, this::onAddTrack));
@@ -1535,6 +1558,241 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
             boolean k = keep.isChecked();
             return offline(() -> OfflineFx.tempo(SR, t, k), 1.0 / t);
         }, "جاري تغيير السرعة…", null);
+    }
+
+    // ---- musicians: beat tempo/key and metronome
+
+    private Track firstLoopTrack() {
+        for (Track t : project.tracks) if (t.loop && !t.click && !t.clips.isEmpty()) return t;
+        return null;
+    }
+
+    private Track metronomeTrack() {
+        for (Track t : project.tracks) if (t.click) return t;
+        return null;
+    }
+
+    /** Average of the last taps, in BPM (0 until 3 taps). */
+    private static final class TapTempo {
+        private final long[] taps = new long[8];
+        private int n;
+
+        float tap() {
+            long now = System.currentTimeMillis();
+            if (n > 0 && now - taps[(n - 1) % taps.length] > 2500) n = 0; // a pause starts again
+            taps[n % taps.length] = now;
+            n++;
+            int m = Math.min(n, taps.length);
+            if (m < 3) return 0f;
+            long first = taps[(n - m) % taps.length], last = taps[(n - 1) % taps.length];
+            return 60000f * (m - 1) / Math.max(1, last - first);
+        }
+    }
+
+    private void beatPanel(Track t) {
+        if (engine.isBusy()) engine.stop();
+        // Base tempo: known, or measured from the beat itself.
+        if (t.bpm <= 0) {
+            String src = t.beatSrc != null ? t.beatSrc : (t.clips.isEmpty() ? null : t.clips.get(0).src);
+            if (src != null) {
+                int n = (int) Math.min(sources.length(src), 60L * SR);
+                float[] x = new float[n];
+                sources.read(src, 0, x, 0, n);
+                float est = Tempo.estimateBpm(x, SR);
+                if (est > 0) t.bpm = Math.round(est * 10f) / 10f / Math.max(0.01f, t.tempo);
+            }
+        }
+        final float base = t.bpm;
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        TextView big = Theme.text(this, "", 30, Theme.TEXT, true);
+        big.setGravity(Gravity.CENTER);
+        box.addView(big, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        Dialogs.Slider speed = new Dialogs.Slider(this, "السرعة", 50, 150, 200, t.tempo * 100f, v -> Math.round(v) + "%");
+        Dialogs.Slider key = new Dialogs.Slider(this, "النغمة (بالنص تون)", -6, 6, 24, t.semis,
+                v -> (v > 0 ? "+" : "") + String.format(java.util.Locale.US, "%.1f", v));
+        Runnable show = () -> big.setText(base > 0 ? Math.round(base * speed.get() / 100f) + " BPM" : Math.round(speed.get()) + "%");
+        speed.onChange(show);
+        show.run();
+        box.addView(speed.view);
+        if (base > 0) {
+            box.addView(Dialogs.chips(this, new String[]{"−10", "−5", "−1", "+1", "+5", "+10"}, -1, i -> {
+                int[] d = {-10, -5, -1, 1, 5, 10};
+                float bpmNow = base * speed.get() / 100f + d[i];
+                speed.set(bpmNow / base * 100f);
+                show.run();
+            }));
+            TapTempo tap = new TapTempo();
+            TextView tapBtn = Dialogs.button(this, "👆 اضغط مع الإيقاع اللي تبيه (Tap)", false, () -> { });
+            tapBtn.setOnClickListener(v -> {
+                float bpm = tap.tap();
+                if (bpm > 0) { speed.set(bpm / base * 100f); show.run(); }
+            });
+            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            tlp.topMargin = Theme.dp(this, 8);
+            box.addView(tapBtn, tlp);
+        }
+        box.addView(key.view);
+        box.addView(Dialogs.note(this, "السرعة تغيّر الـ BPM بدون ما تتغير النغمة، والنغمة ترفع أو تنزّل الإيقاع بدون ما تتغير السرعة (مفيد لو الإيقاع فيه آلات ونغمته لازم توافق العود). الإيقاع يبقى يتكرر بسلاسة."));
+        TextView pstatus = Theme.text(this, "", 12.5f, Theme.TEXT2, false);
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setPadding(0, Theme.dp(this, 10), 0, 0);
+        row.addView(Dialogs.button(this, "▶ اسمع", true, () -> {
+            preview.stop();
+            pstatus.setText("جاري التحضير…");
+            double tp = speed.get() / 100.0, st = key.get();
+            worker.execute(() -> {
+                try {
+                    String src = beatSource(t);
+                    int n = (int) Math.min(sources.length(src), 14L * SR);
+                    float[] x = new float[n];
+                    sources.read(src, 0, x, 0, n);
+                    preview.play(Tempo.changeLoop(x, SR, tp, st, false));
+                    runOnUiThread(() -> pstatus.setText("تسمع أول ثواني بالإعداد الجديد"));
+                } catch (Throwable e) {
+                    runOnUiThread(() -> pstatus.setText("خطأ: " + e.getMessage()));
+                }
+            });
+        }));
+        row.addView(new View(this), new LinearLayout.LayoutParams(Theme.dp(this, 8), 1));
+        row.addView(Dialogs.button(this, "■", false, () -> { preview.stop(); pstatus.setText(""); }));
+        box.addView(row);
+        box.addView(pstatus);
+        Dialogs.panel(this, "سرعة ونغمة الإيقاع", box, "تطبيق", () -> applyBeat(t, speed.get() / 100f, key.get()), "إغلاق", null)
+                .setOnDismissListener(d -> preview.stop());
+    }
+
+    /** The untouched beat of a track; a track without one is first mixed into one source. */
+    private String beatSource(Track t) throws IOException {
+        if (t.beatSrc != null && sources.length(t.beatSrc) > 0) return t.beatSrc;
+        long from = 0, to = t.end();
+        Track copy = t.copy();
+        copy.loop = false;
+        String src = FxRunner.process(copy, from, to, 0, new Dynamics.Gain(0), sources, Progress.NONE);
+        runOnUiThread(() -> { t.beatSrc = src; save(); });
+        t.beatSrc = src;
+        return src;
+    }
+
+    private void applyBeat(Track t, float tempo, float semis) {
+        AtomicBoolean cancelled = new AtomicBoolean();
+        Dialogs.ProgressCard card = Dialogs.progress(this, "أجهّز الإيقاع…", null);
+        final boolean loop = t.loop;
+        worker.execute(() -> {
+            String err = null, out = null;
+            long len = 0;
+            try {
+                String src = beatSource(t);
+                card.update(0.2f);
+                if (Math.abs(tempo - 1f) < 0.005f && Math.abs(semis) < 0.01f) {
+                    out = src;
+                    len = sources.length(src);
+                } else {
+                    int n = (int) sources.length(src);
+                    float[] x = new float[n];
+                    sources.read(src, 0, x, 0, n);
+                    float[] y = Tempo.changeLoop(x, SR, tempo, semis, loop);
+                    card.update(0.85f);
+                    out = Ids.next();
+                    try (com.mohammed.audiostudio.audio.SourceWriter w = sources.newWriter(out)) { w.write(y, 0, y.length); }
+                    len = y.length;
+                }
+            } catch (OutOfMemoryError e) {
+                err = "الذاكرة ما كفت لهالإيقاع.";
+            } catch (Throwable e) {
+                err = e.getMessage() == null ? e.toString() : e.getMessage();
+            }
+            final String fe = err, fo = out;
+            final long fl = len;
+            runOnUiThread(() -> {
+                card.dismiss();
+                if (fe != null) { Dialogs.message(this, "ما زبطت", fe); return; }
+                Track live = trackById(t.id);
+                if (live == null || fo == null) return;
+                history.save(project);
+                live.clips.clear();
+                Clip c = new Clip();
+                c.id = Ids.next();
+                c.src = fo;
+                c.length = fl;
+                c.fadeIn = loop ? 0 : Edits.EDGE_FADE;
+                c.fadeOut = loop ? 0 : Edits.EDGE_FADE;
+                live.clips.add(c);
+                live.tempo = tempo;
+                live.semis = semis;
+                live.beatSrc = t.beatSrc;
+                afterEdit(true);
+                Dialogs.toast(this, live.bpm > 0 ? "الإيقاع الحين " + Math.round(live.bpm * tempo) + " BPM ✓" : "تم ✓");
+            });
+        });
+    }
+
+    private void metronomeDialog() {
+        if (engine.isBusy()) engine.stop();
+        Track existing = metronomeTrack();
+        Track beat = firstLoopTrack();
+        float initial = existing != null && existing.bpm > 0 ? existing.bpm
+                : beat != null && beat.bpm > 0 ? beat.bpm * beat.tempo : 90f;
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        TextView big = Theme.text(this, "", 30, Theme.TEXT, true);
+        big.setGravity(Gravity.CENTER);
+        box.addView(big, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        Dialogs.Slider bpm = new Dialogs.Slider(this, "السرعة", 40, 220, 180, initial, v -> Math.round(v) + " BPM");
+        Runnable show = () -> big.setText(Math.round(bpm.get()) + " BPM");
+        bpm.onChange(show);
+        show.run();
+        box.addView(bpm.view);
+        TapTempo tap = new TapTempo();
+        TextView tapBtn = Dialogs.button(this, "👆 اضغط مع الإيقاع (Tap)", false, () -> { });
+        tapBtn.setOnClickListener(v -> { float b = tap.tap(); if (b > 0) { bpm.set(b); show.run(); } });
+        box.addView(tapBtn);
+        final int[] meter = {4};
+        box.addView(Dialogs.note(this, "الميزان"));
+        int[] meters = {2, 3, 4, 6};
+        int sel = existing != null && existing.semis > 0 ? java.util.Arrays.binarySearch(meters, Math.round(existing.semis)) : 2;
+        if (sel < 0) sel = 2;
+        meter[0] = meters[sel];
+        box.addView(Dialogs.chips(this, new String[]{"2/4", "3/4", "4/4", "6/8"}, sel, i -> meter[0] = meters[i]));
+        if (beat != null && beat.bpm > 0) {
+            box.addView(Dialogs.button(this, "خذ سرعة الإيقاع (" + Math.round(beat.bpm * beat.tempo) + ")", false, () -> {
+                bpm.set(beat.bpm * beat.tempo);
+                show.run();
+            }));
+        }
+        box.addView(Dialogs.note(this, "المترونوم يتكرر ويتسمع وقت التشغيل والتسجيل، وما يطلع في الملف المصدّر. تقدر تكتمه من الميكسر."));
+        Runnable build = () -> {
+            float b = Math.round(bpm.get());
+            float[] bar = Tempo.metronomeBar(SR, b, meter[0]);
+            String id = Ids.next();
+            try (com.mohammed.audiostudio.audio.SourceWriter w = sources.newWriter(id)) {
+                w.write(bar, 0, bar.length);
+            } catch (IOException e) {
+                Dialogs.message(this, "خطأ", e.getMessage());
+                return;
+            }
+            history.save(project);
+            Track m = metronomeTrack();
+            if (m == null) {
+                m = project.addTrack("مترونوم");
+                m.click = true;
+                m.loop = true;
+                m.gainDb = -6f;
+            }
+            m.clips.clear();
+            Clip c = new Clip();
+            c.id = Ids.next();
+            c.src = id;
+            c.length = bar.length;
+            m.clips.add(c);
+            m.bpm = b;
+            m.tempo = 1f;
+            m.semis = meter[0]; // remembered meter
+            afterEdit(true);
+            Dialogs.toast(this, "المترونوم على " + Math.round(b) + " BPM ✓");
+        };
+        Dialogs.panel(this, "مترونوم", box, existing == null ? "إضافة" : "تحديث", build, "إغلاق", null);
     }
 
     // ---- noise print
