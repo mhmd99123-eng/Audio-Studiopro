@@ -14,32 +14,6 @@ public class DspTest {
         return x;
     }
 
-    @Test public void voiceIdentityWithNoChangeIsTransparent() {
-        float[] x = new float[SR];
-        x[20000] = 1f;
-        VoiceIdentity.Params p = new VoiceIdentity.Params();
-        p.pitch = 0; p.formant = 1; p.variation = 0;
-        float[] y = VoiceIdentity.process(x, SR, p, Progress.NONE);
-        int best = 0;
-        for (int i = 0; i < y.length; i++) if (Math.abs(y[i]) > Math.abs(y[best])) best = i;
-        assertEquals(20000, best);
-        assertEquals(1f, y[best], 0.02f);
-    }
-
-    @Test public void voiceIdentityShiftsPitch() {
-        float[] x = sine(200, 0.3f, SR * 2);
-        VoiceIdentity.Params p = new VoiceIdentity.Params();
-        p.pitch = 12; p.formant = 1; p.variation = 0;
-        float[] y = VoiceIdentity.process(x, SR, p, Progress.NONE);
-        // Count zero crossings in the steady part: an octave up doubles them.
-        int zx = 0, zy = 0;
-        for (int i = SR / 2; i < SR + SR / 2; i++) {
-            if ((x[i - 1] < 0) != (x[i] < 0)) zx++;
-            if ((y[i - 1] < 0) != (y[i] < 0)) zy++;
-        }
-        assertEquals(2.0, (double) zy / zx, 0.1);
-    }
-
     @Test public void gateKeepsLoudSignalAligned() {
         float[] x = sine(300, 0.5f, SR);
         NoiseGate.Params p = new NoiseGate.Params();
@@ -81,5 +55,86 @@ public class DspTest {
             s += ref * ref;
         }
         assertTrue(10 * Math.log10(e / s) < -60);
+    }
+
+    @Test public void psolaWithoutChangeIsTransparent() {
+        float[] x = sine(140, 0.3f, SR * 2);
+        VoiceIdentity.Params p = new VoiceIdentity.Params();
+        p.pitch = 0; p.formant = 1; p.variation = 0;
+        float[] y = VoiceIdentity.process(x, SR, p, Progress.NONE);
+        double e = 0, s = 0;
+        for (int i = SR / 4; i < SR + SR / 2; i++) { e += (x[i] - y[i]) * (x[i] - y[i]); s += x[i] * x[i]; }
+        assertTrue(10 * Math.log10(s / e) > 40);
+    }
+
+    @Test public void psolaShiftsPitchAndKeepsLength() {
+        float[] x = sine(150, 0.3f, SR * 2);
+        VoiceIdentity.Params p = new VoiceIdentity.Params();
+        p.pitch = 7; p.formant = 0.9f; p.variation = 0;
+        float[] y = VoiceIdentity.process(x, SR, p, Progress.NONE);
+        assertEquals(x.length, y.length);
+        int zx = 0, zy = 0;
+        for (int i = SR / 2; i < SR + SR / 2; i++) {
+            if ((x[i - 1] < 0) != (x[i] < 0)) zx++;
+            if ((y[i - 1] < 0) != (y[i] < 0)) zy++;
+        }
+        assertEquals(Math.pow(2, 7 / 12.0), (double) zy / zx, 0.06);
+    }
+
+    @Test public void wsolaChangesLengthNotPitch() {
+        float[] x = sine(220, 0.3f, SR * 2);
+        float[] y = Wsola.stretch(x, SR, 1.25);
+        assertEquals(Math.round(x.length / 1.25), y.length);
+        int zx = 0, zy = 0;
+        for (int i = SR / 4; i < SR; i++) {
+            if ((x[i - 1] < 0) != (x[i] < 0)) zx++;
+            if ((y[i - 1] < 0) != (y[i] < 0)) zy++;
+        }
+        assertEquals(1.0, (double) zy / zx, 0.03);
+    }
+
+    @Test public void compressorReducesLoudParts() {
+        float[] x = new float[SR];
+        for (int i = 0; i < SR; i++) x[i] = (float) ((i < SR / 2 ? 0.05 : 0.8) * Math.sin(2 * Math.PI * 300 * i / SR));
+        Dynamics.CompParams p = new Dynamics.CompParams();
+        p.thresholdDb = -20; p.ratio = 4; p.makeupDb = 0;
+        float[] y = BlockFx.runArray(new Dynamics.Compressor(SR, p), x, Progress.NONE);
+        double quietIn = Dsp.rms(java.util.Arrays.copyOfRange(x, SR / 8, SR / 2 - 100));
+        double quietOut = Dsp.rms(java.util.Arrays.copyOfRange(y, SR / 8, SR / 2 - 100));
+        double loudIn = Dsp.rms(java.util.Arrays.copyOfRange(x, SR * 3 / 4, SR));
+        double loudOut = Dsp.rms(java.util.Arrays.copyOfRange(y, SR * 3 / 4, SR));
+        assertEquals(quietIn, quietOut, quietIn * 0.05);
+        assertTrue(loudOut < loudIn * 0.4);
+    }
+
+    @Test public void deEsserCutsHissOnly() {
+        float[] lo = sine(200, 0.3f, SR), hi = sine(7000, 0.3f, SR), x = new float[SR];
+        for (int i = 0; i < SR; i++) x[i] = lo[i] + hi[i];
+        float[] y = BlockFx.runArray(new Dynamics.DeEsser(SR, 5000, -30, 10), x, Progress.NONE);
+        float[] yl = Biquad.run(y, Biquad.lowShelf(SR, 1, 0));
+        double hiOut = Dsp.rms(Biquad.run(java.util.Arrays.copyOfRange(y, SR / 2, SR), Biquad.highpass(SR, 3000, 0.7)));
+        double loOut = Dsp.rms(Biquad.run(java.util.Arrays.copyOfRange(y, SR / 2, SR), Biquad.lowShelf(SR, 1000, 0)));
+        assertTrue(hiOut < 0.3 / Math.sqrt(2) * 0.5);
+        assertTrue(yl.length == SR && loOut > 0.2);
+    }
+
+    @Test public void chainKeepsAlignment() {
+        float[] x = new float[SR];
+        x[10000] = 1f;
+        BlockFx c = new Dynamics.Chain(new Dynamics.Gain(0), new Dynamics.Gain(0));
+        float[] y = BlockFx.runArray(c, x, Progress.NONE);
+        assertEquals(1f, y[10000], 1e-6f);
+    }
+
+    @Test public void silenceFinderFindsPauses() {
+        float[] x = new float[SR * 3];
+        for (int i = 0; i < SR; i++) x[i] = (float) (0.3 * Math.sin(i * 0.05));
+        for (int i = 2 * SR; i < 3 * SR; i++) x[i] = (float) (0.3 * Math.sin(i * 0.05));
+        Dynamics.SilenceFinder f = new Dynamics.SilenceFinder(SR, -40, 0.5);
+        f.add(x, x.length);
+        java.util.List<Dynamics.Span> s = f.finish();
+        assertEquals(1, s.size());
+        assertEquals(SR, s.get(0).start, SR / 50);
+        assertEquals(2 * SR, s.get(0).end, SR / 50);
     }
 }

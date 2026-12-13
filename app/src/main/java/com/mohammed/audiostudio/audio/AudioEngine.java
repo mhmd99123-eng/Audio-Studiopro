@@ -67,6 +67,7 @@ public final class AudioEngine {
     private volatile long recStart;
     private volatile String recTrackId;
     private volatile String recError;
+    private volatile AudioRecord currentRec;
 
     public AudioEngine(Sources sources) { this.sources = sources; }
 
@@ -105,6 +106,13 @@ public final class AudioEngine {
     public void seek(long pos) {
         if (state != State.IDLE) return;
         position = Math.max(0, pos);
+    }
+
+    /** The input the system actually routed the recording to, or null. */
+    public AudioDeviceInfo routedInput() {
+        AudioRecord r = currentRec;
+        if (r == null) return null;
+        try { return r.getRoutedDevice(); } catch (RuntimeException e) { return null; }
     }
 
     public String recordingTrackId() { return state == State.RECORDING ? recTrackId : null; }
@@ -251,6 +259,7 @@ public final class AudioEngine {
         recRun = true;
         setState(State.RECORDING);
         final AudioRecord r = rec;
+        currentRec = rec;
         final boolean f = isFloat;
         recThread = new Thread(() -> recordLoop(r, w, f), "record");
         recThread.start();
@@ -302,6 +311,7 @@ public final class AudioEngine {
         } catch (IOException | RuntimeException e) {
             recError = "خطأ أثناء التسجيل: " + e.getMessage();
         } finally {
+            currentRec = null;
             try { r.stop(); } catch (RuntimeException ignored) { }
             r.release();
         }

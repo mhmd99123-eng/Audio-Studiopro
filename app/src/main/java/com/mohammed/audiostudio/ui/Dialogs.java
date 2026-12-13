@@ -180,6 +180,9 @@ public final class Dialogs {
         public Item(int icon, int color, String title, String subtitle, Runnable action) {
             this.icon = icon; this.color = color; this.title = title; this.subtitle = subtitle; this.action = action;
         }
+
+        /** A small section title inside a sheet. */
+        public static Item header(String title) { return new Item(0, 0, title, null, null); }
     }
 
     /** Bottom sheet with large, clear rows. */
@@ -209,7 +212,15 @@ public final class Dialogs {
         }
         LinearLayout list = new LinearLayout(a);
         list.setOrientation(LinearLayout.VERTICAL);
-        for (Item it : items) list.addView(row(a, it, () -> { d.dismiss(); it.action.run(); }));
+        for (Item it : items) {
+            if (it.action == null) {
+                TextView h = Theme.text(a, it.title, 13, Theme.TEXT3, true);
+                h.setPadding(Theme.dp(a, 6), Theme.dp(a, 10), 0, Theme.dp(a, 6));
+                list.addView(h);
+                continue;
+            }
+            list.addView(row(a, it, () -> { d.dismiss(); it.action.run(); }));
+        }
         ScrollView sv = new ScrollView(a);
         sv.addView(list);
         card.addView(sv);

@@ -74,6 +74,25 @@ public final class Edits {
         }
     }
 
+    /** Delete [a, b) on one track and pull its later clips left. */
+    public static void rippleDeleteTrack(Track t, long a, long b) {
+        if (b <= a) return;
+        long len = b - a;
+        carve(t, a, b);
+        for (Clip c : t.clips) if (c.start >= b) c.start -= len;
+        t.sort();
+    }
+
+    /** Replace [a, b) on one track by a clip of a different length, moving later clips. */
+    public static void replaceStretch(Track t, long a, long b, Clip c) {
+        long delta = c.length - (b - a);
+        carve(t, a, b);
+        for (Clip o : t.clips) if (o.start >= b) o.start += delta;
+        c.start = a;
+        t.clips.add(c);
+        t.sort();
+    }
+
     /** Split every clip on the track that contains pos. Returns the right-hand pieces. */
     public static List<Clip> splitAt(Track t, long pos) {
         List<Clip> rights = new ArrayList<>();

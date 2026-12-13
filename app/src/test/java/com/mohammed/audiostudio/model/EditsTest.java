@@ -65,4 +65,16 @@ public class EditsTest {
         assertNull(Edits.clipAt(t, 500));
         assertTrue(Edits.clipAt(t, 5000) != null);
     }
+
+    @Test public void stretchReplaceMovesLaterClips() {
+        Track t = new Track();
+        t.clips.add(clip("a", 0, 10000));
+        t.clips.add(clip("b", 12000, 1000));
+        Clip c = clip("n", 0, 3000);
+        Edits.replaceStretch(t, 2000, 6000, c);   // 4000 samples become 3000
+        assertEquals(2000, c.start);
+        assertEquals(11000, t.clips.get(t.clips.size() - 1).start);
+        Edits.rippleDeleteTrack(t, 0, 1000);
+        assertEquals(10000, t.clips.get(t.clips.size() - 1).start);
+    }
 }

@@ -115,6 +115,25 @@ public final class MainActivity extends Activity {
 
     private void refresh() {
         list.removeAllViews();
+        Session live = Session.current();
+        if (live != null && live.engine.state() == com.mohammed.audiostudio.audio.AudioEngine.State.RECORDING) {
+            LinearLayout rec = new LinearLayout(this);
+            rec.setOrientation(LinearLayout.HORIZONTAL);
+            rec.setGravity(Gravity.CENTER_VERTICAL);
+            int pd = Theme.dp(this, 14);
+            rec.setPadding(pd, pd, pd, pd);
+            rec.setBackground(Theme.outlined(Theme.alpha(Theme.RED, 0.12f), Theme.RED, Theme.dpf(this, 18), Theme.dp(this, 1)));
+            IconButton dot = new IconButton(this, Icons.RECORD, null).color(Theme.RED).scale(0.5f);
+            dot.setClickable(false);
+            rec.addView(dot, new LinearLayout.LayoutParams(Theme.dp(this, 36), Theme.dp(this, 36)));
+            TextView tv = Theme.text(this, "يسجّل الحين في «" + live.project.name + "» — اضغط للرجوع", 15, Theme.TEXT, true);
+            tv.setPadding(Theme.dp(this, 8), 0, 0, 0);
+            rec.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            rec.setOnClickListener(v -> open(live.project.id));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.bottomMargin = Theme.dp(this, 12);
+            list.addView(rec, lp);
+        }
         List<Project> projects = store.list();
         if (projects.isEmpty()) {
             TextView t = Theme.text(this, "ما عندك مشاريع للحين. اضغط «تسجيل جديد» وابدأ.", 14, Theme.TEXT3, false);

@@ -32,6 +32,9 @@ import com.mohammed.audiostudio.audio.Sources;
 import com.mohammed.audiostudio.dsp.BlockFx;
 import com.mohammed.audiostudio.dsp.DeepFilter;
 import com.mohammed.audiostudio.dsp.Dsp;
+import com.mohammed.audiostudio.dsp.Dynamics;
+import com.mohammed.audiostudio.dsp.Loudness;
+import com.mohammed.audiostudio.dsp.OfflineFx;
 import com.mohammed.audiostudio.dsp.NoiseGate;
 import com.mohammed.audiostudio.dsp.Progress;
 import com.mohammed.audiostudio.dsp.VoiceIdentity;
@@ -65,7 +68,8 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
 
     private ProjectStore store;
     private Project project;
-    private final History history = new History();
+    private History history;
+    private Session session;
     private Sources sources;
     private AudioEngine engine;
     private Prefs prefs;
@@ -74,7 +78,9 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
     private static byte[] denoiseModel;
 
     private TimelineView timeline;
-    private TextView title, timeText, hint;
+    private TextView title, timeText, hint, micText;
+    private LinearLayout micChip;
+    private IconButton micIcon;
     private LevelMeter meter;
     private IconButton playBtn, recBtn, undoBtn, redoBtn;
     private IconButton splitBtn, deleteBtn, rippleBtn, dupBtn, fadeBtn, gainBtn;
@@ -89,21 +95,41 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         store = new ProjectStore(getFilesDir());
         prefs = new Prefs(this);
         String id = getIntent().getStringExtra("id");
-        try {
-            project = id == null ? null : store.load(id);
-        } catch (Exception e) {
-            project = null;
-        }
-        if (project == null) { finish(); return; }
-        sources = new Sources(store.sourcesDir(project.id));
-        engine = new AudioEngine(sources);
+        session = id == null ? null : Session.open(this, id);
+        if (session == null) { finish(); return; }
+        session.attach();
+        project = session.project;
+        sources = session.sources;
+        engine = session.engine;
+        history = session.history;
         engine.setListener(this);
-        engine.setOrphanHandler(this::commitTake);
-        engine.projectChanged(project);
+        session.onTakeCommitted = () -> runOnUiThread(this::afterTake);
         getWindow().setStatusBarColor(Theme.SURFACE);
         getWindow().setNavigationBarColor(Theme.SURFACE);
         setContentView(buildUi());
-        timeline.post(() -> { timeline.zoomToFit(); updateUi(); });
+        timeline.post(() -> {
+            timeline.zoomToFit();
+            updateUi();
+            if (engine.isBusy()) startTicking();
+        });
+        AudioManager am = getSystemService(AudioManager.class);
+        if (am != null) am.registerAudioDeviceCallback(deviceCallback, null);
+    }
+
+    private final android.media.AudioDeviceCallback deviceCallback = new android.media.AudioDeviceCallback() {
+        @Override public void onAudioDevicesAdded(AudioDeviceInfo[] added) { updateMicChip(); }
+
+        @Override public void onAudioDevicesRemoved(AudioDeviceInfo[] removed) { updateMicChip(); }
+    };
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        String id = intent.getStringExtra("id");
+        if (id != null && !id.equals(project.id)) {
+            finish();
+            startActivity(new Intent(this, EditorActivity.class).putExtra("id", id));
+        }
     }
 
     @Override
@@ -117,32 +143,33 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
     @Override
     protected void onDestroy() {
         super.onDestroy();
-        if (engine == null) return;
-        if (engine.state() == AudioEngine.State.RECORDING) commitTake(engine.stop());
-        engine.release();
-        RecordService.stop(this);
+        if (session == null) return;
+        AudioManager am = getSystemService(AudioManager.class);
+        if (am != null) am.unregisterAudioDeviceCallback(deviceCallback);
+        engine.setListener(null);
+        session.onTakeCommitted = null;
         save();
-        final Sources s = sources;
-        final java.util.Set<String> keep = project.usedSources();
-        worker.execute(() -> { s.deleteUnused(keep); s.shutdown(); });
+        // A running recording keeps going in the background (see RecordService).
+        session.detach();
         worker.shutdown();
     }
 
     @Override
     public void onBackPressed() {
         if (engine.state() == AudioEngine.State.RECORDING) {
-            Dialogs.confirm(this, "توقف التسجيل؟", "التسجيل شغّال. نوقفه ونحفظه ونطلع؟", "إيقاف وخروج", () -> {
+            TextView t = Theme.text(this, "التسجيل شغّال. تبيه يكمل بالخلفية؟ تقدر توقفه من الإشعار.", 15, Theme.TEXT2, false);
+            t.setLineSpacing(0, 1.25f);
+            Dialogs.panel(this, "التسجيل شغّال", t, "إيقاف وحفظ", () -> {
                 commitTake(engine.stop());
                 finish();
-            });
+            }, "يكمل بالخلفية", this::finish);
             return;
         }
         super.onBackPressed();
     }
 
     private void save() {
-        if (project == null) return;
-        try { store.save(project); } catch (IOException ignored) { }
+        if (session != null) session.save();
     }
 
     // ------------------------------------------------------------------ UI
@@ -204,6 +231,23 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         mlp.gravity = Gravity.CENTER;
         hintBox.addView(meter, mlp);
         info.addView(hintBox, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Theme.dp(this, 22)));
+        // Which microphone is used
+        micChip = new LinearLayout(this);
+        micChip.setOrientation(LinearLayout.HORIZONTAL);
+        micChip.setGravity(Gravity.CENTER_VERTICAL);
+        micChip.setPadding(Theme.dp(this, 10), Theme.dp(this, 3), Theme.dp(this, 12), Theme.dp(this, 3));
+        micChip.setBackground(Theme.outlined(Theme.SURFACE, Theme.STROKE, Theme.dpf(this, 14), Theme.dp(this, 1)));
+        micIcon = new IconButton(this, Icons.MIC, null).color(Theme.TEXT2).scale(0.6f);
+        micIcon.setClickable(false);
+        micChip.addView(micIcon, new LinearLayout.LayoutParams(Theme.dp(this, 20), Theme.dp(this, 20)));
+        micText = Theme.text(this, "", 12.5f, Theme.TEXT2, false);
+        micText.setPadding(Theme.dp(this, 4), 0, 0, 0);
+        micChip.addView(micText);
+        micChip.setOnClickListener(v -> micSheet());
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        clp.topMargin = Theme.dp(this, 6);
+        clp.gravity = Gravity.CENTER_HORIZONTAL;
+        info.addView(micChip, clp);
         root.addView(info);
 
         // Timeline
@@ -298,6 +342,7 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         gainBtn.setEnabled(idle && (clip != null || timeline.selectedTrackOrNull() != null));
         timeText.setTextColor(st == AudioEngine.State.RECORDING ? Theme.RED : Theme.TEXT);
         timeText.setText(Theme.time(engine.position(), SR, true));
+        updateMicChip();
         meter.setVisibility(st == AudioEngine.State.RECORDING ? View.VISIBLE : View.GONE);
         hint.setVisibility(st == AudioEngine.State.RECORDING ? View.INVISIBLE : View.VISIBLE);
         if (st != AudioEngine.State.RECORDING) meter.reset();
@@ -320,9 +365,12 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
             long pos = engine.position();
             timeText.setText(Theme.time(pos, SR, true));
             timeline.follow(pos);
+            if ((t / 500_000_000L) != lastChipTick) { lastChipTick = t / 500_000_000L; updateMicChip(); }
             Choreographer.getInstance().postFrameCallback(this);
         }
     };
+
+    private long lastChipTick;
 
     private void startTicking() {
         if (ticking) return;
@@ -496,31 +544,15 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
     private void commitTake(AudioEngine.Take take) {
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         RecordService.stop(this);
-        if (take == null) { updateUi(); return; }
-        Track t = null;
-        for (Track x : project.tracks) if (x.id.equals(take.trackId)) t = x;
-        if (t == null) { updateUi(); return; }
-        history.save(project);
-        Clip c = new Clip();
-        c.id = Ids.next();
-        c.src = take.sourceId;
-        c.srcStart = 0;
-        c.start = take.start;
-        c.length = take.length;
-        c.fadeIn = Edits.EDGE_FADE;
-        c.fadeOut = Edits.EDGE_FADE;
-        c.clampFades();
-        boolean removedAfter = false;
-        if (prefs.replaceToEnd()) {
-            for (Clip o : t.clips) if (o.end() > c.end()) { removedAfter = true; break; }
-            Edits.carve(t, c.start, Long.MAX_VALUE / 4);
-            t.clips.add(c);
-            t.sort();
-        } else {
-            Edits.insertOverwrite(t, c);
-        }
-        afterEdit(true);
-        if (removedAfter) Dialogs.toast(this, "سجّلت فوق الكلام القديم وشلت اللي بعده. تقدر تتراجع ↶");
+        session.commit(take);
+    }
+
+    /** After a take was placed (from the screen, the notification, or a mic error). */
+    private void afterTake() {
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        RecordService.stop(this);
+        updateUi();
+        if (session.lastCommitRemovedAfter) Dialogs.toast(this, "سجّلت فوق الكلام القديم وشلت اللي بعده. تقدر تتراجع ↶");
     }
 
     private void undo() {
@@ -675,13 +707,25 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
     // ------------------------------------------------------------------ tools
 
     private void toolsSheet() {
-        if (engine.isBusy()) engine.stop();
+        if (engine.isBusy() && engine.state() != AudioEngine.State.RECORDING) engine.stop();
+        if (engine.state() == AudioEngine.State.RECORDING) { Dialogs.toast(this, "أوقف التسجيل أول"); return; }
         List<Dialogs.Item> items = new ArrayList<>();
-        items.add(new Dialogs.Item(Icons.WAND, Theme.ACCENT, "إزالة الضوضاء بالذكاء الاصطناعي", "يشيل الضجة والمروحة والمكيف ويخلي صوتك", this::denoiseDialog));
-        items.add(new Dialogs.Item(Icons.VOICE, Theme.ACCENT2, "مغيّر الهوية", "صوت طبيعي بس ما يتعرّف عليك", this::voiceDialog));
+        items.add(Dialogs.Item.header("تنظيف الصوت"));
+        items.add(new Dialogs.Item(Icons.WAND, Theme.ACCENT, "إزالة الضوضاء بالذكاء الاصطناعي", "يشيل الضجة والمروحة والمكيف", this::denoiseDialog));
+        items.add(new Dialogs.Item(Icons.SILENCE, Theme.AMBER, "إزالة الصمت", "يقصّر الفراغات الطويلة بين الكلام", this::silenceDialog));
+        items.add(new Dialogs.Item(Icons.FADE, Theme.ACCENT2, "مزيل الصفير (De-esser)", "يخفف حدّة السين والشين والصاد", this::deEsserDialog));
         items.add(new Dialogs.Item(Icons.GATE, Theme.GREEN, "بوابة الضوضاء", "تكتم الضجة الخفيفة بين الكلام", this::gateDialog));
+        items.add(Dialogs.Item.header("تحسين الصوت"));
+        items.add(new Dialogs.Item(Icons.MIC, Theme.ACCENT, "صوت إذاعي بضغطة", "فلتر + كمبرسر + وضوح، جاهز", this::broadcastDialog));
+        items.add(new Dialogs.Item(Icons.LEVEL, Theme.GREEN, "توحيد مستوى الصوت (Normalize)", "‎−16 أو ‎−14 LUFS أو ذروة ‎−1 dB", this::normalizeDialog));
+        items.add(new Dialogs.Item(Icons.VOLUME, Theme.ACCENT2, "كمبرسر (Compressor)", "يقرّب الصوت العالي من الواطي", this::compressorDialog));
+        items.add(new Dialogs.Item(Icons.TRACK, Theme.AMBER, "إيكولايزر (EQ)", "باس، وسط، حدّة، وقص الطنين", this::eqDialog));
+        items.add(Dialogs.Item.header("تغيير الصوت"));
+        items.add(new Dialogs.Item(Icons.VOICE, Theme.ACCENT, "مغيّر الهوية", "صوت طبيعي بس ما يتعرّف عليك", this::voiceDialog));
+        items.add(new Dialogs.Item(Icons.FORWARD, Theme.ACCENT2, "التسريع والتبطيء", "أسرع أو أبطأ بنفس طبقة الصوت", this::tempoDialog));
         if (timeline.hasRange())
-            items.add(new Dialogs.Item(Icons.SILENCE, Theme.AMBER, "كتم الجزء المحدد", "يحوّل الجزء المحدد لصمت", this::silenceRange));
+            items.add(new Dialogs.Item(Icons.SILENCE, Theme.TEXT2, "كتم الجزء المحدد", "يحوّل الجزء المحدد لصمت", this::silenceRange));
+        items.add(Dialogs.Item.header("المشروع"));
         items.add(new Dialogs.Item(Icons.IMPORT, Theme.TEXT2, "استيراد ملفات صوت", "صوت أو فيديو، ملف أو أكثر", this::pickImport));
         items.add(new Dialogs.Item(Icons.PLUS, Theme.TEXT2, "مسار جديد", null, this::onAddTrack));
         items.add(new Dialogs.Item(Icons.EXPORT, Theme.ACCENT2, "تصدير", "M4A لليوتيوب أو WAV", this::exportDialog));
@@ -696,6 +740,8 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         Track snapshot;
         long from, to;
         String label;
+        boolean wholeClip;
+        String clipId;
     }
 
     private Target target() {
@@ -708,6 +754,8 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         } else if (timeline.selectedClip() != null) {
             Clip c = timeline.selectedClip();
             g.from = c.start; g.to = c.end(); g.label = "على المقطع المحدد (" + Theme.time(c.length, SR, true) + ")";
+            g.wholeClip = true;
+            g.clipId = c.id;
         } else {
             g.from = t.firstStart(); g.to = t.end(); g.label = "على «" + t.name + "» كامل (" + Theme.time(g.to - g.from, SR, true) + ")";
         }
@@ -719,6 +767,11 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
     private Track trackById(String id) {
         for (Track t : project.tracks) if (t.id.equals(id)) return t;
         return null;
+    }
+
+    /** First 30 seconds of the target, for automatic settings. */
+    private float[] probe(Target g) {
+        return FxRunner.render(g.snapshot, g.from, (int) Math.min(g.to - g.from, 30L * SR), sources);
     }
 
     private void silenceRange() {
@@ -741,35 +794,190 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         return denoiseModel;
     }
 
+    private static int threads() { return Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors() / 2)); }
+
+    // ---- jobs: streaming effects and whole-chunk effects behind one interface
+
     private interface FxFactory { BlockFx create() throws Exception; }
 
-    private static int threads() { return Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors() / 2)); }
+    private interface OfflineFactory { OfflineFx create() throws Exception; }
+
+    private interface Job {
+        /** Output length / input length. */
+        double ratio();
+        /** Process the whole target and return the new source id. */
+        String run(Target g, Progress p) throws Exception;
+        /** in = audio starting `lead` samples before the target. Returns audio for the target only. */
+        float[] preview(float[] in, int lead, long startSample) throws Exception;
+    }
+
+    private Job stream(FxFactory f) {
+        return new Job() {
+            @Override public double ratio() { return 1.0; }
+
+            @Override public String run(Target g, Progress p) throws Exception {
+                BlockFx fx = f.create();
+                try {
+                    return FxRunner.process(g.snapshot, g.from, g.to, FxRunner.defaultContext(), fx, sources, p);
+                } finally {
+                    if (fx instanceof AutoCloseable) try { ((AutoCloseable) fx).close(); } catch (Exception ignored) { }
+                }
+            }
+
+            @Override public float[] preview(float[] in, int lead, long startSample) throws Exception {
+                BlockFx fx = f.create();
+                try {
+                    float[] out = BlockFx.runArray(fx, in, Progress.NONE);
+                    return java.util.Arrays.copyOfRange(out, lead, out.length);
+                } finally {
+                    if (fx instanceof AutoCloseable) try { ((AutoCloseable) fx).close(); } catch (Exception ignored) { }
+                }
+            }
+        };
+    }
+
+    private Job offline(OfflineFactory f, double ratio) {
+        return new Job() {
+            @Override public double ratio() { return ratio; }
+
+            @Override public String run(Target g, Progress p) throws Exception {
+                return FxRunner.processOffline(g.snapshot, g.from, g.to, f.create(), sources, p);
+            }
+
+            @Override public float[] preview(float[] in, int lead, long startSample) throws Exception {
+                OfflineFx fx = f.create();
+                float[] out = fx.process(in, (double) (startSample - lead) / SR);
+                int from = (int) Math.round(lead * fx.ratio());
+                return java.util.Arrays.copyOfRange(out, Math.min(from, out.length), out.length);
+            }
+        };
+    }
+
+    /** "Preview" and "Original" buttons for the first seconds of the target. */
+    private View previewRow(Target g, Supplier<Job> job) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setPadding(0, Theme.dp(this, 10), 0, 0);
+        TextView status = Theme.text(this, "", 12.5f, Theme.TEXT2, false);
+        TextView after = Dialogs.button(this, "▶ اسمع النتيجة", true, () -> previewRun(g, job.get(), false, status));
+        TextView before = Dialogs.button(this, "الأصلي", false, () -> previewRun(g, null, true, status));
+        TextView stop = Dialogs.button(this, "■", false, () -> { preview.stop(); status.setText(""); });
+        row.addView(after);
+        row.addView(new View(this), new LinearLayout.LayoutParams(Theme.dp(this, 8), 1));
+        row.addView(before);
+        row.addView(new View(this), new LinearLayout.LayoutParams(Theme.dp(this, 8), 1));
+        row.addView(stop);
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.addView(row);
+        status.setPadding(0, Theme.dp(this, 6), 0, 0);
+        col.addView(status);
+        return col;
+    }
+
+    private final AtomicBoolean previewBusy = new AtomicBoolean();
+
+    private void previewRun(Target g, Job job, boolean original, TextView status) {
+        preview.stop();
+        if (!previewBusy.compareAndSet(false, true)) return;
+        status.setText(original ? "" : "جاري التحضير…");
+        final long ctx = FxRunner.defaultContext();
+        worker.execute(() -> {
+            String err = null;
+            try {
+                int n = (int) Math.min(g.to - g.from, 10L * SR);
+                long start = Math.max(0, g.from - (original ? 0 : ctx));
+                int lead = (int) (g.from - start);
+                float[] in = FxRunner.render(g.snapshot, start, lead + n, sources);
+                float[] out = original ? in : job.preview(in, lead, g.from);
+                preview.play(out);
+            } catch (Throwable e) {
+                err = e.getMessage() == null ? e.toString() : e.getMessage();
+            }
+            previewBusy.set(false);
+            final String fe = err;
+            runOnUiThread(() -> status.setText(fe == null ? (original ? "تسمع الأصلي (أول ١٠ ثواني)" : "تسمع النتيجة (أول ١٠ ثواني)") : "خطأ: " + fe));
+        });
+    }
+
+    /** Process the target in the background and replace it with the result. */
+    private void apply(Target g, String title, Job job) {
+        preview.stop();
+        AtomicBoolean cancelled = new AtomicBoolean();
+        Dialogs.ProgressCard card = Dialogs.progress(this, title, () -> cancelled.set(true));
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        worker.execute(() -> {
+            String err = null, src = null;
+            try {
+                src = job.run(g, frac -> {
+                    card.update(frac);
+                    return !cancelled.get();
+                });
+            } catch (Progress.Cancelled e) {
+                err = null;
+            } catch (OutOfMemoryError e) {
+                err = "الذاكرة ما كفت. جرّب على جزء أصغر.";
+            } catch (Throwable e) {
+                err = e.getMessage() == null ? e.toString() : e.getMessage();
+            }
+            final String fe = err, fs = src;
+            runOnUiThread(() -> {
+                card.dismiss();
+                getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                if (fe != null) { Dialogs.message(this, "ما زبطت", fe); return; }
+                if (fs == null || cancelled.get()) return;
+                Track live = trackById(g.track.id);
+                if (live == null) return;
+                history.save(project);
+                Clip c;
+                if (Math.abs(job.ratio() - 1.0) > 1e-9) {
+                    long newLen = sources.length(fs);
+                    c = FxRunner.replaceStretch(live, g.from, g.to, fs, newLen);
+                    if (timeline.hasRange()) timeline.selB = timeline.selA + newLen;
+                } else {
+                    c = FxRunner.replace(live, g.from, g.to, fs);
+                }
+                timeline.selectedClipId = timeline.hasRange() ? null : c.id;
+                afterEdit(true);
+                Dialogs.toast(this, "تم ✓  (تقدر تتراجع ↶)");
+            });
+        });
+    }
+
+    private LinearLayout box(Target g) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.addView(Dialogs.note(this, g.label));
+        return box;
+    }
+
+    private void showFx(String title, LinearLayout box, Target g, Supplier<Job> job, String working, Runnable beforeApply) {
+        box.addView(previewRow(g, job));
+        Dialogs.panel(this, title, box, "تطبيق", () -> {
+            if (beforeApply != null) beforeApply.run();
+            apply(g, working, job.get());
+        }, "إغلاق", null).setOnDismissListener(d -> preview.stop());
+    }
+
+    // ---- cleaning
 
     private void denoiseDialog() {
         Target g = target();
         if (g == null) return;
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.addView(Dialogs.note(this, g.label));
+        LinearLayout box = box(g);
         Dialogs.Slider strength = new Dialogs.Slider(this, "القوة", 0, 100, 100, project.denoiseStrength * 100, v -> Math.round(v) + "%");
         box.addView(strength.view);
-        box.addView(Dialogs.note(this, "100% ينظّف بالكامل. لو حسيت الصوت صار «معدني» نزّلها شوي (80–90%)."));
-        FxFactory f = () -> new DeepFilter(loadDenoiseModel(), strength.get() / 100f, threads());
-        box.addView(previewRow(g, f));
-        Dialogs.panel(this, "إزالة الضوضاء", box, "تطبيق", () -> {
-            project.denoiseStrength = strength.get() / 100f;
-            apply(g, "جاري تنظيف الصوت…", f);
-        }, "إغلاق", null).setOnDismissListener(d -> preview.stop());
+        box.addView(Dialogs.note(this, "100% ينظّف بالكامل. لو حسيت الصوت صار «مكتوم» نزّلها شوي (80–90%)."));
+        showFx("إزالة الضوضاء", box, g,
+                () -> stream(() -> new DeepFilter(loadDenoiseModel(), strength.get() / 100f, threads())),
+                "جاري تنظيف الصوت…", () -> project.denoiseStrength = strength.get() / 100f);
     }
 
     private void gateDialog() {
         Target g = target();
         if (g == null) return;
-        float[] probe = FxRunner.render(g.snapshot, g.from, (int) Math.min(g.to - g.from, 30L * SR), sources);
-        float auto = NoiseGate.estimateThresholdDb(probe, SR);
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.addView(Dialogs.note(this, g.label));
+        float auto = NoiseGate.estimateThresholdDb(probe(g), SR);
+        LinearLayout box = box(g);
         Dialogs.Slider thr = new Dialogs.Slider(this, "الحد (أي شي أهدى منه ينكتم)", -80, -10, 140, auto, v -> Math.round(v) + " dB");
         Dialogs.Slider red = new Dialogs.Slider(this, "مقدار الكتم", -60, 0, 60, -30, v -> Math.round(v) + " dB");
         final float[] release = {150f};
@@ -777,39 +985,247 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         box.addView(red.view);
         box.addView(Dialogs.note(this, "سرعة الإغلاق"));
         box.addView(Dialogs.chips(this, new String[]{"ناعم", "متوسط", "سريع"}, 1, i -> release[0] = i == 0 ? 300f : i == 1 ? 150f : 60f));
-        box.addView(Dialogs.note(this, "الحد محسوب تلقائيًا من صوتك (" + Math.round(auto) + " dB). جرّب المعاينة قبل التطبيق."));
-        FxFactory f = () -> {
+        box.addView(Dialogs.note(this, "الحد محسوب تلقائيًا من صوتك (" + Math.round(auto) + " dB)."));
+        showFx("بوابة الضوضاء", box, g, () -> stream(() -> {
             NoiseGate.Params p = new NoiseGate.Params();
             p.thresholdDb = thr.get();
             p.reductionDb = red.get();
             p.releaseMs = release[0];
             return new NoiseGate(SR, p);
-        };
-        box.addView(previewRow(g, f));
-        Dialogs.panel(this, "بوابة الضوضاء", box, "تطبيق", () -> apply(g, "جاري تطبيق البوابة…", f), "إغلاق", null)
-                .setOnDismissListener(d -> preview.stop());
+        }), "جاري تطبيق البوابة…", null);
     }
+
+    private void deEsserDialog() {
+        Target g = target();
+        if (g == null) return;
+        final float[] freq = {5500f};
+        float[] sample = probe(g);
+        LinearLayout box = box(g);
+        Dialogs.Slider strength = new Dialogs.Slider(this, "القوة", 0, 100, 100, 50, v -> Math.round(v) + "%");
+        box.addView(Dialogs.note(this, "نوع الصوت"));
+        box.addView(Dialogs.chips(this, new String[]{"صوت رجالي", "صوت نسائي/حاد"}, 0, i -> freq[0] = i == 0 ? 5500f : 7000f));
+        box.addView(strength.view);
+        box.addView(Dialogs.note(this, "يخفّض الحدّة بس لحظة نطق السين والشين والصاد، وباقي الكلام ما يتأثر."));
+        showFx("مزيل الصفير", box, g, () -> stream(() -> {
+            float s = strength.get() / 100f;
+            float thr = Dynamics.DeEsser.suggestThreshold(sample, SR, freq[0]) - 2f - 8f * s;
+            return new Dynamics.DeEsser(SR, freq[0], thr, 3f + 9f * s);
+        }), "جاري إزالة الصفير…", null);
+    }
+
+    private void silenceDialog() {
+        Target g = target();
+        if (g == null) return;
+        float auto = NoiseGate.estimateThresholdDb(probe(g), SR) + 2f;
+        LinearLayout box = box(g);
+        Dialogs.Slider minLen = new Dialogs.Slider(this, "أي فراغ أطول من", 0.3f, 3f, 27, 0.8f, v -> fmtSec(v));
+        Dialogs.Slider keep = new Dialogs.Slider(this, "خلّه بطول", 0.1f, 1f, 18, 0.35f, v -> fmtSec(v));
+        Dialogs.Slider thr = new Dialogs.Slider(this, "مستوى الصمت", -80, -20, 60, auto, v -> Math.round(v) + " dB");
+        box.addView(minLen.view);
+        box.addView(keep.view);
+        box.addView(thr.view);
+        box.addView(Dialogs.note(this, "يقص الفراغات من المسار نفسه ويقرّب الكلام لبعض. مستوى الصمت محسوب تلقائيًا (" + Math.round(auto) + " dB)."));
+        Dialogs.panel(this, "إزالة الصمت", box, "تطبيق", () -> runSilence(g, thr.get(), minLen.get(), keep.get()), "إغلاق", null);
+    }
+
+    private void runSilence(Target g, float thrDb, float minSec, float keepSec) {
+        AtomicBoolean cancelled = new AtomicBoolean();
+        Dialogs.ProgressCard card = Dialogs.progress(this, "أدوّر على الفراغات…", () -> cancelled.set(true));
+        worker.execute(() -> {
+            List<Dynamics.Span> spans = null;
+            String err = null;
+            try {
+                spans = FxRunner.findSilence(g.snapshot, g.from, g.to, thrDb, Math.max(minSec, keepSec + 0.05f), sources, f -> {
+                    card.update(f);
+                    return !cancelled.get();
+                });
+            } catch (Progress.Cancelled e) {
+                err = null;
+            } catch (Throwable e) {
+                err = e.getMessage() == null ? e.toString() : e.getMessage();
+            }
+            final List<Dynamics.Span> fs = spans;
+            final String fe = err;
+            runOnUiThread(() -> {
+                card.dismiss();
+                if (fe != null) { Dialogs.message(this, "ما زبطت", fe); return; }
+                if (fs == null) return;
+                Track live = trackById(g.track.id);
+                if (live == null) return;
+                long half = Math.round(keepSec * SR / 2);
+                List<long[]> cuts = new ArrayList<>();
+                for (Dynamics.Span s : fs) {
+                    long a = s.start + half, b = s.end - half;
+                    if (b - a >= SR / 20) cuts.add(new long[]{a, b});
+                }
+                if (cuts.isEmpty()) { Dialogs.toast(this, "ما لقيت فراغات طويلة"); return; }
+                history.save(project);
+                long removed = 0;
+                for (int i = cuts.size() - 1; i >= 0; i--) {
+                    Edits.rippleDeleteTrack(live, cuts.get(i)[0], cuts.get(i)[1]);
+                    removed += cuts.get(i)[1] - cuts.get(i)[0];
+                }
+                int count = cuts.size();
+                if (timeline.hasRange()) timeline.selB = Math.max(timeline.selA, timeline.selB - removed);
+                timeline.selectedClipId = null;
+                afterEdit(true);
+                Dialogs.toast(this, "شلت " + count + " فراغ (" + fmtSec(removed / (float) SR) + "). تقدر تتراجع ↶");
+            });
+        });
+    }
+
+    // ---- improving
+
+    private void broadcastDialog() {
+        Target g = target();
+        if (g == null) return;
+        float[] sample = probe(g);
+        LinearLayout box = box(g);
+        Dialogs.Slider amount = new Dialogs.Slider(this, "القوة", 0, 100, 100, 60, v -> Math.round(v) + "%");
+        box.addView(amount.view);
+        box.addView(Dialogs.note(this, "يشيل الطنين الواطي، ويوحّد قوة صوتك بكمبرسر ناعم، ويضيف وضوح للكلام. أفضل شي بعد إزالة الضوضاء."));
+        showFx("صوت إذاعي", box, g, () -> stream(() -> Dynamics.broadcast(SR, amount.get() / 100f, sample)),
+                "جاري تحسين الصوت…", null);
+    }
+
+    private void compressorDialog() {
+        Target g = target();
+        if (g == null) return;
+        float[] sample = probe(g);
+        float speech = Dynamics.speechLevel(sample, SR);
+        float[][] pr = {{speech - 4, 2}, {speech - 8, 3}, {speech - 14, 5}};
+        float[] auto = new float[3];
+        for (int i = 0; i < 3; i++) {
+            final float[] q = pr[i];
+            auto[i] = Dynamics.matchMakeup(SR, sample, () -> {
+                Dynamics.CompParams c = new Dynamics.CompParams();
+                c.thresholdDb = q[0]; c.ratio = q[1]; c.makeupDb = 0f;
+                return new Dynamics.Compressor(SR, c);
+            });
+        }
+        LinearLayout box = box(g);
+        Dialogs.Slider thr = new Dialogs.Slider(this, "الحد (Threshold)", -50, 0, 100, Math.round(pr[1][0]), v -> Math.round(v) + " dB");
+        Dialogs.Slider ratio = new Dialogs.Slider(this, "النسبة (Ratio)", 1, 10, 18, 3, v -> String.format(java.util.Locale.US, "%.1f:1", v));
+        Dialogs.Slider makeup = new Dialogs.Slider(this, "رفع بعد الضغط (Makeup)", 0, 18, 36, auto[1], v -> "+" + String.format(java.util.Locale.US, "%.1f dB", v));
+        final float[][] times = {{5f, 120f}};
+        box.addView(Dialogs.chips(this, new String[]{"خفيف", "متوسط", "قوي"}, 1, i -> {
+            thr.set(pr[i][0]); ratio.set(pr[i][1]); makeup.set(auto[i]);
+        }));
+        box.addView(thr.view);
+        box.addView(ratio.view);
+        box.addView(makeup.view);
+        box.addView(Dialogs.note(this, "السرعة"));
+        box.addView(Dialogs.chips(this, new String[]{"سريع", "عادي", "بطيء"}, 1, i -> times[0] = i == 0 ? new float[]{2f, 60f} : i == 1 ? new float[]{5f, 120f} : new float[]{15f, 300f}));
+        box.addView(Dialogs.note(this, "أي صوت أعلى من الحد ينضغط بالنسبة المختارة، وبعدها يرتفع الكل بمقدار «الرفع». الرفع محسوب تلقائيًا عشان يبقى مستوى صوتك نفسه."));
+        showFx("كمبرسر", box, g, () -> stream(() -> {
+            Dynamics.CompParams p = new Dynamics.CompParams();
+            p.thresholdDb = thr.get();
+            p.ratio = ratio.get();
+            p.makeupDb = makeup.get();
+            p.attackMs = times[0][0];
+            p.releaseMs = times[0][1];
+            return new Dynamics.Compressor(SR, p);
+        }), "جاري الضغط…", null);
+    }
+
+    private void eqDialog() {
+        Target g = target();
+        if (g == null) return;
+        LinearLayout box = box(g);
+        Switch lowCut = styledSwitch("قص الطنين الواطي (أقل من 80 Hz)", true);
+        Dialogs.Slider bass = new Dialogs.Slider(this, "باس", -12, 12, 48, 0, EditorActivity::fmtDb);
+        Dialogs.Slider mid = new Dialogs.Slider(this, "وسط", -12, 12, 48, 0, EditorActivity::fmtDb);
+        Dialogs.Slider treble = new Dialogs.Slider(this, "حدّة", -12, 12, 48, 0, EditorActivity::fmtDb);
+        box.addView(Dialogs.chips(this, new String[]{"وضوح الكلام", "دفء", "بدون"}, -1, i -> {
+            float[][] pr = {{-2, 1, 3}, {3, 0, -1.5f}, {0, 0, 0}};
+            bass.set(pr[i][0]); mid.set(pr[i][1]); treble.set(pr[i][2]);
+        }));
+        box.addView(lowCut);
+        box.addView(bass.view);
+        box.addView(mid.view);
+        box.addView(treble.view);
+        showFx("إيكولايزر", box, g, () -> stream(() -> {
+            Dynamics.EqParams p = new Dynamics.EqParams();
+            p.lowCut = lowCut.isChecked();
+            p.bassDb = bass.get();
+            p.midDb = mid.get();
+            p.trebleDb = treble.get();
+            return new Dynamics.Eq(SR, p);
+        }), "جاري التطبيق…", null);
+    }
+
+    private void normalizeDialog() {
+        Target g = target();
+        if (g == null) return;
+        LinearLayout box = box(g);
+        final int[] mode = {0};
+        box.addView(Dialogs.chips(this, new String[]{"‎−16 LUFS", "‎−14 LUFS", "ذروة ‎−1 dB"}, 0, i -> mode[0] = i));
+        box.addView(Dialogs.note(this, "‎−16 LUFS مناسب للكلام والبودكاست، و‎−14 LUFS نفس مستوى يوتيوب. «الذروة» يرفع لين أعلى نقطة توصل ‎−1 dB."));
+        Dialogs.panel(this, "توحيد مستوى الصوت", box, "تطبيق", () -> runNormalize(g, mode[0]), "إغلاق", null);
+    }
+
+    private void runNormalize(Target g, int mode) {
+        Dialogs.ProgressCard card = Dialogs.progress(this, "أقيس مستوى الصوت…", null);
+        worker.execute(() -> {
+            Loudness.Meter meter = new Loudness.Meter(SR);
+            float peak = 0f;
+            for (long p = g.from; p < g.to; p += 65536) {
+                float[] b = FxRunner.render(g.snapshot, p, (int) Math.min(65536, g.to - p), sources);
+                meter.add(b, 0, b.length);
+                peak = Math.max(peak, Dsp.peak(b));
+                card.update((float) (p - g.from) / (g.to - g.from));
+            }
+            float lufs = meter.integrated();
+            float delta;
+            if (mode == 2) delta = peak < 1e-5f ? 0 : Dsp.gainToDb(Dsp.dbToGain(-1f) / peak);
+            else delta = lufs <= -69.9f ? 0 : (mode == 0 ? -16f : -14f) - lufs;
+            final float d = Math.max(-30f, Math.min(30f, delta));
+            final boolean overPeak = mode != 2 && peak * Dsp.dbToGain(d) > 1f;
+            runOnUiThread(() -> {
+                card.dismiss();
+                if (Math.abs(d) < 0.05f) { Dialogs.toast(this, "المستوى مضبوط أصلًا"); return; }
+                Track live = trackById(g.track.id);
+                if (live == null) return;
+                if (g.wholeClip) {
+                    Clip c = live.find(g.clipId);
+                    if (c == null) return;
+                    history.save(project);
+                    c.gainDb += d;
+                } else if (!timeline.hasRange()) {
+                    history.save(project);
+                    live.gainDb = d;
+                } else {
+                    apply(g, "جاري التطبيق…", stream(() -> new Dynamics.Gain(d)));
+                    return;
+                }
+                afterEdit(true);
+                String msg = "غيّرت المستوى " + fmtDb(d);
+                if (overPeak) msg += " (القمم العالية تنضبط تلقائيًا وقت التصدير)";
+                Dialogs.toast(this, msg);
+            });
+        });
+    }
+
+    // ---- changing
 
     private static final String[] VOICE_PRESETS = {"خفيف", "متوسط", "أعمق", "أنعم"};
     private static final float[][] VOICE_VALUES = {
             {-1f, 0.95f, 0.3f, 0f},
-            {-2f, 0.92f, 0.4f, 0f},
-            {-3.5f, 0.88f, 0.4f, -1f},
-            {1.5f, 1.07f, 0.4f, 0.5f}};
+            {-2f, 0.92f, 0.35f, 0f},
+            {-3.5f, 0.88f, 0.35f, -0.5f},
+            {1.5f, 1.07f, 0.35f, 0.4f}};
 
     private void voiceDialog() {
         Target g = target();
         if (g == null) return;
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.addView(Dialogs.note(this, g.label));
+        LinearLayout box = box(g);
         Dialogs.Slider pitch = new Dialogs.Slider(this, "الطبقة", -6, 6, 48, project.voicePitch,
                 v -> (v > 0 ? "+" : "") + String.format(java.util.Locale.US, "%.1f", v));
         Dialogs.Slider formant = new Dialogs.Slider(this, "خامة الصوت (حجم الحنجرة)", -20, 20, 40, (project.voiceFormant - 1f) * 100f,
                 v -> (v > 0 ? "+" : "") + Math.round(v) + "%");
         Dialogs.Slider variation = new Dialogs.Slider(this, "تمويه إضافي", 0, 1, 20, project.voiceVariation,
                 v -> Math.round(v * 100) + "%");
-        Dialogs.Slider tilt = new Dialogs.Slider(this, "دفء ↔ حدّة", -4, 4, 32, project.voiceTilt,
+        Dialogs.Slider tilt = new Dialogs.Slider(this, "دفء ↔ وضوح", -4, 4, 32, project.voiceTilt,
                 v -> (v > 0 ? "+" : "") + String.format(java.util.Locale.US, "%.1f", v));
         int preset = -1;
         for (int i = 0; i < VOICE_VALUES.length; i++) {
@@ -827,118 +1243,42 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         box.addView(formant.view);
         box.addView(variation.view);
         box.addView(tilt.view);
-        box.addView(Dialogs.note(this, "يغيّر الطبقة وخامة الصوت مع تمويه عشوائي ثابت لهذا المشروع، فيطلع صوت طبيعي ما ينعرف ولا ينرجع بسهولة. استخدم نفس الإعداد في كل تسجيلاتك عشان يبقى «صوت القناة» واحد."));
-        FxFactory f = () -> {
+        box.addView(Dialogs.note(this, "يغيّر الطبقة وخامة الصوت كل وحدة لحالها مع تمويه عشوائي ثابت لهذا المشروع. استخدم نفس الإعداد في كل تسجيلاتك عشان يبقى «صوت القناة» واحد. نصيحة: نظّف الضوضاء قبل تغيير الصوت."));
+        showFx("مغيّر الهوية", box, g, () -> {
             VoiceIdentity.Params p = new VoiceIdentity.Params();
             p.pitch = pitch.get();
             p.formant = 1f + formant.get() / 100f;
             p.variation = variation.get();
             p.tilt = tilt.get();
             p.seed = project.voiceSeed;
-            return new VoiceIdentity(SR, p);
-        };
-        box.addView(previewRow(g, f));
-        Dialogs.panel(this, "مغيّر الهوية", box, "تطبيق", () -> {
+            return offline(() -> new VoiceIdentity(SR, p), 1.0);
+        }, "جاري تغيير الصوت…", () -> {
             project.voicePitch = pitch.get();
             project.voiceFormant = 1f + formant.get() / 100f;
             project.voiceVariation = variation.get();
             project.voiceTilt = tilt.get();
-            apply(g, "جاري تغيير الصوت…", f);
-        }, "إغلاق", null).setOnDismissListener(d -> preview.stop());
-    }
-
-    /** "Preview" and "Original" buttons for the first seconds of the target. */
-    private View previewRow(Target g, FxFactory f) {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setPadding(0, Theme.dp(this, 10), 0, 0);
-        TextView status = Theme.text(this, "", 12.5f, Theme.TEXT2, false);
-        TextView after = Dialogs.button(this, "▶ اسمع النتيجة", true, () -> previewRun(g, f, false, status));
-        TextView before = Dialogs.button(this, "الأصلي", false, () -> previewRun(g, null, true, status));
-        row.addView(after);
-        View gap = new View(this);
-        row.addView(gap, new LinearLayout.LayoutParams(Theme.dp(this, 8), 1));
-        row.addView(before);
-        LinearLayout col = new LinearLayout(this);
-        col.setOrientation(LinearLayout.VERTICAL);
-        col.addView(row);
-        status.setPadding(0, Theme.dp(this, 6), 0, 0);
-        col.addView(status);
-        return col;
-    }
-
-    private final AtomicBoolean previewBusy = new AtomicBoolean();
-
-    private void previewRun(Target g, FxFactory f, boolean original, TextView status) {
-        preview.stop();
-        if (!previewBusy.compareAndSet(false, true)) return;
-        status.setText(original ? "" : "جاري التحضير…");
-        final long ctx = FxRunner.defaultContext();
-        worker.execute(() -> {
-            String err = null;
-            try {
-                int n = (int) Math.min(g.to - g.from, 10L * SR);
-                long start = Math.max(0, g.from - (original ? 0 : ctx));
-                int lead = (int) (g.from - start);
-                float[] in = FxRunner.render(g.snapshot, start, lead + n, sources);
-                float[] out;
-                if (original) out = in;
-                else {
-                    BlockFx fx = f.create();
-                    try {
-                        out = BlockFx.runArray(fx, in, Progress.NONE);
-                    } finally {
-                        if (fx instanceof AutoCloseable) try { ((AutoCloseable) fx).close(); } catch (Exception ignored) { }
-                    }
-                }
-                float[] clip = java.util.Arrays.copyOfRange(out, lead, lead + n);
-                preview.play(clip);
-            } catch (Throwable e) {
-                err = e.getMessage() == null ? e.toString() : e.getMessage();
-            }
-            previewBusy.set(false);
-            final String fe = err;
-            runOnUiThread(() -> status.setText(fe == null ? (original ? "تسمع الأصلي (أول ١٠ ثواني)" : "تسمع النتيجة (أول ١٠ ثواني)") : "خطأ: " + fe));
         });
     }
 
-    /** Process the target in the background and replace it with the result. */
-    private void apply(Target g, String title, FxFactory f) {
-        preview.stop();
-        AtomicBoolean cancelled = new AtomicBoolean();
-        Dialogs.ProgressCard card = Dialogs.progress(this, title, () -> cancelled.set(true));
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        worker.execute(() -> {
-            String err = null, src = null;
-            BlockFx fx = null;
-            try {
-                fx = f.create();
-                src = FxRunner.process(g.snapshot, g.from, g.to, FxRunner.defaultContext(), fx, sources, frac -> {
-                    card.update(frac);
-                    return !cancelled.get();
-                });
-            } catch (Progress.Cancelled e) {
-                err = null;
-            } catch (Throwable e) {
-                err = e.getMessage() == null ? e.toString() : e.getMessage();
-            } finally {
-                if (fx instanceof AutoCloseable) try { ((AutoCloseable) fx).close(); } catch (Exception ignored) { }
-            }
-            final String fe = err, fs = src;
-            runOnUiThread(() -> {
-                card.dismiss();
-                getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-                if (fe != null) { Dialogs.message(this, "ما زبطت", fe); return; }
-                if (fs == null || cancelled.get()) return;
-                Track live = trackById(g.track.id);
-                if (live == null) return;
-                history.save(project);
-                Clip c = FxRunner.replace(live, g.from, g.to, fs);
-                timeline.selectedClipId = timeline.hasRange() ? null : c.id;
-                afterEdit(true);
-                Dialogs.toast(this, "تم ✓  (تقدر تتراجع ↶)");
-            });
-        });
+    private void tempoDialog() {
+        Target g = target();
+        if (g == null) return;
+        LinearLayout box = box(g);
+        Dialogs.Slider speed = new Dialogs.Slider(this, "السرعة", 50, 200, 150, 100,
+                v -> "×" + String.format(java.util.Locale.US, "%.2f", v / 100f));
+        box.addView(Dialogs.chips(this, new String[]{"×0.8", "×0.9", "×1.1", "×1.2", "×1.5"}, -1, i -> {
+            float[] v = {80, 90, 110, 120, 150};
+            speed.set(v[i]);
+        }));
+        box.addView(speed.view);
+        Switch keep = styledSwitch("خلّ طبقة الصوت نفسها", true);
+        box.addView(keep);
+        box.addView(Dialogs.note(this, "أكبر من ×1 أسرع وأقصر، وأصغر من ×1 أبطأ وأطول. اللي بعده في نفس المسار يتحرك معه تلقائيًا."));
+        showFx("التسريع والتبطيء", box, g, () -> {
+            double t = speed.get() / 100.0;
+            boolean k = keep.isChecked();
+            return offline(() -> OfflineFx.tempo(SR, t, k), 1.0 / t);
+        }, "جاري تغيير السرعة…", null);
     }
 
     // ------------------------------------------------------------------ import
@@ -1111,6 +1451,62 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         try { startActivity(Intent.createChooser(s, "مشاركة")); } catch (RuntimeException ignored) { }
     }
 
+    // ------------------------------------------------------------------ microphone
+
+    /** Inputs that can be chosen, first entry is automatic (id 0). */
+    private List<AudioDeviceInfo> inputs() {
+        List<AudioDeviceInfo> list = new ArrayList<>();
+        AudioManager am = getSystemService(AudioManager.class);
+        if (am != null) for (AudioDeviceInfo d : am.getDevices(AudioManager.GET_DEVICES_INPUTS))
+            if (deviceName(d) != null) list.add(d);
+        return list;
+    }
+
+    /** The microphone that will be (or is being) used. */
+    private String currentMicName() {
+        if (engine.state() == AudioEngine.State.RECORDING) {
+            AudioDeviceInfo r = engine.routedInput();
+            if (r != null && deviceName(r) != null) return deviceName(r);
+        }
+        AudioDeviceInfo chosen = findInputDevice();
+        if (chosen != null) return deviceName(chosen);
+        // Automatic: Android prefers a plugged-in mic over the phone's own.
+        AudioDeviceInfo best = null;
+        for (AudioDeviceInfo d : inputs()) {
+            int t = d.getType();
+            boolean external = t == AudioDeviceInfo.TYPE_USB_DEVICE || t == AudioDeviceInfo.TYPE_USB_HEADSET
+                    || t == AudioDeviceInfo.TYPE_USB_ACCESSORY || t == AudioDeviceInfo.TYPE_WIRED_HEADSET;
+            if (external) { best = d; break; }
+            if (best == null && t == AudioDeviceInfo.TYPE_BUILTIN_MIC) best = d;
+        }
+        return best != null ? deviceName(best) : "مايك الجوال";
+    }
+
+    private void updateMicChip() {
+        if (micText == null) return;
+        boolean rec = engine.state() == AudioEngine.State.RECORDING;
+        String name = currentMicName();
+        micText.setText((rec ? "يسجّل من: " : "المايك: ") + name + (prefs.inputDevice() == 0 && !rec ? " (تلقائي)" : ""));
+        micText.setTextColor(rec ? Theme.RED : Theme.TEXT2);
+        micIcon.color(rec ? Theme.RED : Theme.TEXT2);
+    }
+
+    private void micSheet() {
+        if (engine.state() == AudioEngine.State.RECORDING) {
+            Dialogs.toast(this, "تقدر تغيّر المايك بعد ما توقف التسجيل");
+            return;
+        }
+        List<Dialogs.Item> items = new ArrayList<>();
+        items.add(new Dialogs.Item(Icons.MIC, prefs.inputDevice() == 0 ? Theme.ACCENT : Theme.TEXT2, "تلقائي",
+                "يستخدم المايك الموصّل، وإذا ما فيه يستخدم مايك الجوال", () -> { prefs.inputDevice(0); updateMicChip(); }));
+        for (AudioDeviceInfo d : inputs()) {
+            final int id = d.getId();
+            items.add(new Dialogs.Item(Icons.MIC, prefs.inputDevice() == id ? Theme.ACCENT : Theme.TEXT2, deviceName(d), null,
+                    () -> { prefs.inputDevice(id); updateMicChip(); }));
+        }
+        Dialogs.sheet(this, "اختر المايك", items);
+    }
+
     // ------------------------------------------------------------------ settings
 
     private Switch styledSwitch(String label, boolean checked) {
@@ -1164,18 +1560,24 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
             prefs.inputDevice(idsList.get(dev[0]));
             prefs.replaceToEnd(replace.isChecked());
             prefs.playOthers(others.isChecked());
+            updateMicChip();
         }, "إلغاء", null);
     }
 
     private static String deviceName(AudioDeviceInfo d) {
+        CharSequence pn = d.getProductName();
+        String product = pn == null ? "" : pn.toString().trim();
         switch (d.getType()) {
             case AudioDeviceInfo.TYPE_BUILTIN_MIC: return "مايك الجوال";
             case AudioDeviceInfo.TYPE_USB_DEVICE:
             case AudioDeviceInfo.TYPE_USB_HEADSET:
-            case AudioDeviceInfo.TYPE_USB_ACCESSORY: return "USB: " + d.getProductName();
+            case AudioDeviceInfo.TYPE_USB_ACCESSORY: return product.isEmpty() ? "مايك USB" : "USB: " + product;
             case AudioDeviceInfo.TYPE_WIRED_HEADSET: return "سماعة سلكية";
-            case AudioDeviceInfo.TYPE_BLUETOOTH_SCO: return "بلوتوث: " + d.getProductName();
-            default: return null;
+            case AudioDeviceInfo.TYPE_BLUETOOTH_SCO: return product.isEmpty() ? "بلوتوث" : "بلوتوث: " + product;
+            default:
+                if (Build.VERSION.SDK_INT >= 31 && d.getType() == AudioDeviceInfo.TYPE_BLE_HEADSET)
+                    return product.isEmpty() ? "بلوتوث" : "بلوتوث: " + product;
+                return null;
         }
     }
 }

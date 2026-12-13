@@ -62,6 +62,117 @@ public final class FxRunner {
         return id;
     }
 
+    /**
+     * Run a whole-chunk effect over [from, to): the range is cut at quiet moments roughly every
+     * 10 seconds, each piece is processed with a little context and the pieces are cross-faded.
+     */
+    public static String processOffline(Track track, long from, long to, com.mohammed.audiostudio.dsp.OfflineFx fx,
+                                        Sources sources, Progress progress) throws IOException {
+        final int sr = Project.SAMPLE_RATE;
+        final double ratio = fx.ratio();
+        final long pad = sr * 15L / 100, xf = sr / 100;
+        final long nominal = 10L * sr, search = 2L * sr;
+        long total = to - from;
+        long outTotal = Math.round(total * ratio);
+        String id = Ids.next();
+        boolean ok = false;
+        try (SourceWriter w = sources.newWriter(id)) {
+            long cs = from, written = 0;
+            float[] tail = null;
+            while (cs < to) {
+                long ce;
+                if (to - cs <= nominal + search) ce = to;
+                else ce = quietPoint(track, cs + nominal - search, cs + nominal + search, sources);
+                long rs = Math.max(0, cs - pad), re = ce + pad + xf;
+                float[] in = render(track, rs, (int) (re - rs), sources);
+                float[] y = fx.process(in, (double) rs / sr);
+                int oStart = (int) Math.round((cs - rs) * ratio);
+                long endOut = ce == to ? outTotal : Math.round((ce - from) * ratio);
+                int count = (int) Math.max(0, endOut - written);
+                float[] piece = new float[count];
+                for (int i = 0; i < count; i++) {
+                    int k = oStart + i;
+                    piece[i] = k >= 0 && k < y.length ? y[k] : 0f;
+                }
+                if (tail != null) {
+                    int n = Math.min(tail.length, count);
+                    for (int i = 0; i < n; i++) {
+                        float t = (i + 0.5f) / n;
+                        piece[i] = piece[i] * t + tail[i] * (1 - t);
+                    }
+                }
+                w.write(piece, 0, count);
+                written += count;
+                int xfOut = (int) Math.round(xf * ratio);
+                tail = new float[xfOut];
+                for (int i = 0; i < xfOut; i++) {
+                    int k = oStart + count + i;
+                    tail[i] = k >= 0 && k < y.length ? y[k] : 0f;
+                }
+                cs = ce;
+                if (!progress.update((float) (cs - from) / total)) throw new Progress.Cancelled();
+            }
+            ok = true;
+        } finally {
+            if (!ok) {
+                //noinspection ResultOfMethodCallIgnored
+                sources.file(id).delete();
+                //noinspection ResultOfMethodCallIgnored
+                sources.peakFile(id).delete();
+            }
+        }
+        return id;
+    }
+
+    /** Quietest 20 ms moment in [a, b) of the track. */
+    private static long quietPoint(Track track, long a, long b, Sources sources) {
+        int sr = Project.SAMPLE_RATE;
+        float[] x = render(track, a, (int) (b - a), sources);
+        int w = sr / 50;
+        long best = (a + b) / 2;
+        double bestE = Double.MAX_VALUE;
+        for (int s = 0; s + w <= x.length; s += w / 2) {
+            double e = 0;
+            for (int i = s; i < s + w; i++) e += x[i] * x[i];
+            if (e < bestE) { bestE = e; best = a + s + w / 2; }
+        }
+        return best;
+    }
+
+    /** Replace [from, to) of the track by a processed source whose length differs. */
+    public static Clip replaceStretch(Track track, long from, long to, String sourceId, long newLength) {
+        Clip c = new Clip();
+        c.id = Ids.next();
+        c.src = sourceId;
+        c.srcStart = 0;
+        c.length = newLength;
+        c.fadeIn = Edits.EDGE_FADE;
+        c.fadeOut = Edits.EDGE_FADE;
+        c.clampFades();
+        Edits.replaceStretch(track, from, to, c);
+        return c;
+    }
+
+    /** Find pauses in [from, to) of the track. Positions are on the timeline. */
+    public static java.util.List<com.mohammed.audiostudio.dsp.Dynamics.Span> findSilence(Track track, long from, long to,
+            float thresholdDb, double minSeconds, Sources sources, Progress progress) {
+        com.mohammed.audiostudio.dsp.Dynamics.SilenceFinder f =
+                new com.mohammed.audiostudio.dsp.Dynamics.SilenceFinder(Project.SAMPLE_RATE, thresholdDb, minSeconds);
+        Mixer m = new Mixer(sources);
+        float[] buf = new float[CHUNK];
+        for (long p = from; p < to; p += CHUNK) {
+            int n = (int) Math.min(CHUNK, to - p);
+            for (int i = 0; i < n; i++) buf[i] = 0f;
+            m.addTrack(track, p, buf, n, 1f);
+            f.add(buf, n);
+            if (!progress.update((float) (p - from) / (to - from))) throw new Progress.Cancelled();
+        }
+        java.util.List<com.mohammed.audiostudio.dsp.Dynamics.Span> out = new java.util.ArrayList<>();
+        for (com.mohammed.audiostudio.dsp.Dynamics.Span s : f.finish())
+            out.add(new com.mohammed.audiostudio.dsp.Dynamics.Span(s.start + from, s.end + from));
+        return out;
+    }
+
     /** Replace [from, to) of the track by the processed source. */
     public static Clip replace(Track track, long from, long to, String sourceId) {
         Clip c = new Clip();
