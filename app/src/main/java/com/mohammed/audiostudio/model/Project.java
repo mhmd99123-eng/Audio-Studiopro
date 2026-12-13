@@ -18,6 +18,9 @@ public final class Project {
     public long created, modified;
     public final int sampleRate = SAMPLE_RATE;
     public final List<Track> tracks = new ArrayList<>();
+    public final List<Marker> markers = new ArrayList<>();
+    /** Recording over a beat: the other tracks always play while recording. */
+    public boolean beatMode;
 
     /** Voice identity settings last used in this project, and its secret contour seed. */
     public float voicePitch = -2f, voiceFormant = 0.92f, voiceVariation = 0.4f, voiceTilt = 0f;
@@ -89,12 +92,46 @@ public final class Project {
         }
     }
 
+    public JSONArray markersJson() throws JSONException {
+        JSONArray a = new JSONArray();
+        for (Marker m : markers) a.put(m.toJson());
+        return a;
+    }
+
+    public void setMarkers(JSONArray a) {
+        markers.clear();
+        if (a == null) return;
+        for (int i = 0; i < a.length(); i++) {
+            JSONObject o = a.optJSONObject(i);
+            if (o != null) markers.add(Marker.fromJson(o));
+        }
+        sortMarkers();
+    }
+
+    public void sortMarkers() { java.util.Collections.sort(markers, (x, y) -> Long.compare(x.pos, y.pos)); }
+
+    /** Everything undo/redo restores. */
+    public JSONObject editState() throws JSONException {
+        JSONObject o = new JSONObject();
+        o.put("tracks", tracksJson());
+        o.put("markers", markersJson());
+        return o;
+    }
+
+    public void setEditState(JSONObject o) {
+        JSONArray t = o.optJSONArray("tracks");
+        if (t != null) setTracks(t);
+        setMarkers(o.optJSONArray("markers"));
+    }
+
     public JSONObject toJson() throws JSONException {
         JSONObject o = new JSONObject();
         o.put("version", 1);
         o.put("id", id); o.put("name", name); o.put("created", created); o.put("modified", modified);
         o.put("sampleRate", sampleRate);
         o.put("tracks", tracksJson());
+        o.put("markers", markersJson());
+        o.put("beatMode", beatMode);
         JSONObject v = new JSONObject();
         v.put("pitch", voicePitch); v.put("formant", voiceFormant); v.put("variation", voiceVariation);
         v.put("tilt", voiceTilt); v.put("seed", voiceSeed);
@@ -111,6 +148,8 @@ public final class Project {
         p.modified = o.optLong("modified", p.created);
         JSONArray a = o.optJSONArray("tracks");
         if (a != null) p.setTracks(a);
+        p.setMarkers(o.optJSONArray("markers"));
+        p.beatMode = o.optBoolean("beatMode");
         JSONObject v = o.optJSONObject("voice");
         if (v != null) {
             p.voicePitch = (float) v.optDouble("pitch", p.voicePitch);

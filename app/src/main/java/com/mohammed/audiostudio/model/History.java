@@ -15,10 +15,17 @@ public final class History {
     /** Call before changing the project. */
     public void save(Project p) {
         try {
-            undo.push(p.tracksJson().toString());
+            undo.push(p.editState().toString());
             while (undo.size() > MAX) undo.removeLast();
             redo.clear();
         } catch (JSONException ignored) { }
+    }
+
+    /** Push a state captured earlier (for live edits like the mixer). */
+    public void pushState(String editStateJson) {
+        undo.push(editStateJson);
+        while (undo.size() > MAX) undo.removeLast();
+        redo.clear();
     }
 
     public boolean canUndo() { return !undo.isEmpty(); }
@@ -32,8 +39,8 @@ public final class History {
     private static boolean swap(Project p, Deque<String> from, Deque<String> to) {
         if (from.isEmpty()) return false;
         try {
-            to.push(p.tracksJson().toString());
-            p.setTracks(new JSONArray(from.pop()));
+            to.push(p.editState().toString());
+            p.setEditState(new org.json.JSONObject(from.pop()));
             return true;
         } catch (JSONException e) {
             return false;
@@ -47,7 +54,7 @@ public final class History {
             for (String json : d) {
                 try {
                     Project tmp = new Project();
-                    tmp.setTracks(new JSONArray(json));
+                    tmp.setEditState(new org.json.JSONObject(json));
                     s.addAll(tmp.usedSources());
                 } catch (JSONException ignored) { }
             }

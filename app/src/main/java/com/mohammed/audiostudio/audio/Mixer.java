@@ -16,15 +16,51 @@ public final class Mixer {
 
     public Mixer(Sources sources) { this.sources = sources; }
 
-    /** Clear out, then add every audible track with its gain. */
+    // Ducking state (voice activity 0..1, kept across blocks).
+    private float activity;
+    private int holdLeft;
+    private float[] duckBuf = new float[4096];
+    private static final int SUB = 256;
+
+    /** Clear out, then add every audible track with its gain. Ducked tracks dip under the voice. */
     public void renderMix(List<Track> tracks, long pos, float[] out, int n, String excludeTrackId) {
         for (int i = 0; i < n; i++) out[i] = 0f;
         boolean anySolo = false;
         for (Track t : tracks) if (t.solo) anySolo = true;
+        boolean anyDuck = false;
         for (Track t : tracks) {
             if (t.mute || (anySolo && !t.solo)) continue;
             if (excludeTrackId != null && excludeTrackId.equals(t.id)) continue;
+            if (t.duck) { anyDuck = true; continue; }
             addTrack(t, pos, out, n, Dsp.dbToGain(t.gainDb));
+        }
+        if (!anyDuck) return;
+        if (duckBuf.length < n) duckBuf = new float[n];
+        // Voice activity from what is already in the mix.
+        float[] act = new float[n];
+        final int sr = com.mohammed.audiostudio.model.Project.SAMPLE_RATE;
+        float up = (float) (1 - Math.exp(-1.0 / (sr * 0.03))), down = (float) (1 - Math.exp(-1.0 / (sr * 0.4)));
+        float thr = Dsp.dbToGain(-42f);
+        int hold = sr / 4;
+        for (int s0 = 0; s0 < n; s0 += SUB) {
+            int e = Math.min(n, s0 + SUB);
+            double acc = 0;
+            for (int i = s0; i < e; i++) acc += out[i] * out[i];
+            boolean voice = Math.sqrt(acc / Math.max(1, e - s0)) > thr;
+            if (voice) holdLeft = hold; else holdLeft = Math.max(0, holdLeft - (e - s0));
+            float target = voice || holdLeft > 0 ? 1f : 0f;
+            for (int i = s0; i < e; i++) {
+                activity += (target - activity) * (target > activity ? up : down);
+                act[i] = activity;
+            }
+        }
+        for (Track t : tracks) {
+            if (!t.duck || t.mute || (anySolo && !t.solo)) continue;
+            if (excludeTrackId != null && excludeTrackId.equals(t.id)) continue;
+            for (int i = 0; i < n; i++) duckBuf[i] = 0f;
+            addTrack(t, pos, duckBuf, n, Dsp.dbToGain(t.gainDb));
+            float low = Dsp.dbToGain(t.duckDb);
+            for (int i = 0; i < n; i++) out[i] += duckBuf[i] * (1f + (low - 1f) * act[i]);
         }
     }
 

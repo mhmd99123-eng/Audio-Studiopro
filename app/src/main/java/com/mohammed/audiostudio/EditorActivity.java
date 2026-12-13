@@ -30,7 +30,11 @@ import com.mohammed.audiostudio.audio.PreviewPlayer;
 import com.mohammed.audiostudio.audio.ProjectStore;
 import com.mohammed.audiostudio.audio.Sources;
 import com.mohammed.audiostudio.dsp.BlockFx;
+import com.mohammed.audiostudio.audio.Calibrator;
+import com.mohammed.audiostudio.dsp.DeReverb;
 import com.mohammed.audiostudio.dsp.DeepFilter;
+import com.mohammed.audiostudio.model.ChainConfig;
+import com.mohammed.audiostudio.model.Marker;
 import com.mohammed.audiostudio.dsp.Dsp;
 import com.mohammed.audiostudio.dsp.Dynamics;
 import com.mohammed.audiostudio.dsp.Loudness;
@@ -78,13 +82,14 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
     private static byte[] denoiseModel;
 
     private TimelineView timeline;
-    private TextView title, timeText, hint, micText;
+    private TextView title, timeText, hint, micText, countdown;
     private LinearLayout micChip;
     private IconButton micIcon;
     private LevelMeter meter;
     private IconButton playBtn, recBtn, undoBtn, redoBtn;
     private IconButton splitBtn, deleteBtn, rippleBtn, dupBtn, fadeBtn, gainBtn;
     private boolean pendingRecord;
+    private boolean latencyHinted;
     private boolean ticking;
 
     // ------------------------------------------------------------------ lifecycle
@@ -107,6 +112,7 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         getWindow().setStatusBarColor(Theme.SURFACE);
         getWindow().setNavigationBarColor(Theme.SURFACE);
         setContentView(buildUi());
+        if (project.beatMode && project.tracks.size() > 1) timeline.selectedTrack = project.tracks.size() - 1;
         timeline.post(() -> {
             timeline.zoomToFit();
             updateUi();
@@ -252,7 +258,14 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
 
         // Timeline
         timeline = new TimelineView(this, this);
-        root.addView(timeline, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        FrameLayout tlBox = new FrameLayout(this);
+        tlBox.addView(timeline, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        countdown = Theme.text(this, "", 96, Theme.TEXT, true);
+        countdown.setGravity(Gravity.CENTER);
+        countdown.setBackgroundColor(Theme.alpha(Theme.BG, 0.6f));
+        countdown.setVisibility(View.GONE);
+        tlBox.addView(countdown, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        root.addView(tlBox, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         // Edit bar
         HorizontalScrollView hs = new HorizontalScrollView(this);
@@ -274,6 +287,8 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         bar.addView(fadeBtn);
         gainBtn = tool(Icons.VOLUME, "مستوى", Theme.TEXT, this::gainDialog);
         bar.addView(gainBtn);
+        bar.addView(tool(Icons.LEVEL, "الميكسر", Theme.TEXT, this::mixerPanel));
+        bar.addView(tool(Icons.PLUS, "علامة", Theme.AMBER, this::addMarker));
         bar.addView(tool(Icons.IMPORT, "استيراد", Theme.TEXT, this::pickImport));
         hs.addView(bar);
         root.addView(hs);
@@ -358,12 +373,19 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         timeline.invalidate();
     }
 
+    private void hideCountdown() { if (countdown != null) countdown.setVisibility(View.GONE); }
+
     private final Choreographer.FrameCallback tick = new Choreographer.FrameCallback() {
         @Override
         public void doFrame(long t) {
-            if (engine == null || !engine.isBusy()) { ticking = false; updateUi(); return; }
+            if (engine == null || !engine.isBusy()) { ticking = false; hideCountdown(); updateUi(); return; }
             long pos = engine.position();
             timeText.setText(Theme.time(pos, SR, true));
+            long pre = engine.prerollRemaining();
+            if (pre > 0) {
+                countdown.setVisibility(View.VISIBLE);
+                countdown.setText(String.valueOf((pre + SR - 1) / SR));
+            } else if (countdown.getVisibility() == View.VISIBLE) countdown.setVisibility(View.GONE);
             timeline.follow(pos);
             if ((t / 500_000_000L) != lastChipTick) { lastChipTick = t / 500_000_000L; updateMicChip(); }
             Choreographer.getInstance().postFrameCallback(this);
@@ -453,6 +475,10 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
             Dialogs.Slider s = new Dialogs.Slider(this, "مستوى صوت المسار", -24, 12, 72, t.gainDb, v -> fmtDb(v));
             Dialogs.panel(this, t.name, s.view, "تم", () -> { history.save(project); t.gainDb = s.get(); afterEdit(true); }, null, null);
         }));
+        items.add(new Dialogs.Item(Icons.FADE, t.duck ? Theme.GREEN : Theme.TEXT2,
+                t.duck ? "الخفض التلقائي: شغّال" : "خفض تلقائي وقت الكلام",
+                "للموسيقى: تنخفض لحالها لما تتكلم", () -> { history.save(project); t.duck = !t.duck; afterEdit(true);
+                    Dialogs.toast(this, t.duck ? "«" + t.name + "» بتنخفض وقت الكلام" : "طفيت الخفض التلقائي"); }));
         if (project.tracks.size() > 1) {
             items.add(new Dialogs.Item(Icons.DELETE, Theme.RED, "حذف المسار", null, () ->
                     Dialogs.confirm(this, "حذف المسار؟", "بيتحذف «" + t.name + "» وكل اللي فيه. تقدر تتراجع.", "حذف", () -> {
@@ -465,6 +491,97 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
                     })));
         }
         Dialogs.sheet(this, t.name, items);
+    }
+
+    @Override
+    public void onMarkerTap(Marker m) {
+        List<Dialogs.Item> items = new ArrayList<>();
+        items.add(new Dialogs.Item(Icons.PLAY, Theme.ACCENT2, "روح لها", Theme.time(m.pos, SR, true), () -> onSeek(m.pos)));
+        items.add(new Dialogs.Item(Icons.TRACK, Theme.AMBER, "إعادة تسمية", null, () ->
+                Dialogs.input(this, "اسم العلامة", m.label, n -> { history.save(project); m.label = n; afterEdit(true); })));
+        items.add(new Dialogs.Item(Icons.DELETE, Theme.RED, "حذف العلامة", null, () -> {
+            history.save(project);
+            project.markers.remove(m);
+            afterEdit(true);
+        }));
+        Dialogs.sheet(this, m.label == null || m.label.isEmpty() ? "علامة" : m.label, items);
+    }
+
+    private void addMarker() {
+        long pos = engine.position();
+        history.save(project);
+        Marker m = new Marker();
+        m.id = Ids.next();
+        m.pos = pos;
+        m.label = "علامة " + (project.markers.size() + 1);
+        project.markers.add(m);
+        project.sortMarkers();
+        afterEdit(true);
+        Dialogs.toast(this, "حطيت علامة عند " + Theme.time(pos, SR, true) + " (اضغطها في المسطرة)");
+    }
+
+    /** All tracks' volume, mute, solo and ducking in one place. Changes are heard live. */
+    private void mixerPanel() {
+        final String before;
+        try { before = project.editState().toString(); } catch (Exception e) { return; }
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        for (int i = 0; i < project.tracks.size(); i++) {
+            Track t = project.tracks.get(i);
+            LinearLayout card = new LinearLayout(this);
+            card.setOrientation(LinearLayout.VERTICAL);
+            int pd = Theme.dp(this, 12);
+            card.setPadding(pd, Theme.dp(this, 8), pd, Theme.dp(this, 8));
+            card.setBackground(Theme.rounded(Theme.SURFACE2, Theme.dpf(this, 14)));
+            LinearLayout head = new LinearLayout(this);
+            head.setOrientation(LinearLayout.HORIZONTAL);
+            head.setGravity(Gravity.CENTER_VERTICAL);
+            View dot = new View(this);
+            dot.setBackground(Theme.rounded(Theme.trackColor(i), Theme.dpf(this, 5)));
+            head.addView(dot, new LinearLayout.LayoutParams(Theme.dp(this, 10), Theme.dp(this, 10)));
+            TextView name = Theme.text(this, t.name, 15, Theme.TEXT, true);
+            name.setPadding(Theme.dp(this, 8), 0, 0, 0);
+            head.addView(name, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            head.addView(toggle("M", t.mute, Theme.AMBER, v -> { t.mute = v; engine.projectChanged(project); timeline.invalidate(); }));
+            head.addView(toggle("S", t.solo, Theme.GREEN, v -> { t.solo = v; engine.projectChanged(project); timeline.invalidate(); }));
+            head.addView(toggle("خفض", t.duck, Theme.ACCENT2, v -> { t.duck = v; engine.projectChanged(project); }));
+            card.addView(head);
+            Dialogs.Slider vol = new Dialogs.Slider(this, "الصوت", -30, 12, 84, t.gainDb, EditorActivity::fmtDb);
+            vol.onChange(() -> { t.gainDb = vol.get(); engine.projectChanged(project); });
+            card.addView(vol.view);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.bottomMargin = Theme.dp(this, 8);
+            box.addView(card, lp);
+        }
+        box.addView(Dialogs.note(this, "M كتم، S انفراد، «خفض» يخلي المسار ينخفض لحاله وقت ما تتكلم (للموسيقى). اضغط ▶ وأنت تعدّل عشان تسمع التغيير."));
+        Dialog d = Dialogs.panel(this, "الميكسر", box, "تم", null, null, null);
+        d.setOnDismissListener(x -> {
+            try {
+                String after = project.editState().toString();
+                if (!after.equals(before)) {
+                    history.pushState(before);
+                    afterEdit(true);
+                }
+            } catch (Exception ignored) { }
+        });
+    }
+
+    private TextView toggle(String label, boolean on, int color, java.util.function.Consumer<Boolean> change) {
+        TextView b = Theme.text(this, label, 12.5f, on ? Theme.BG : Theme.TEXT2, true);
+        b.setGravity(Gravity.CENTER);
+        int ph = Theme.dp(this, 10), pv = Theme.dp(this, 5);
+        b.setPadding(ph, pv, ph, pv);
+        final boolean[] state = {on};
+        Runnable style = () -> {
+            b.setBackground(state[0] ? Theme.rounded(color, Theme.dpf(this, 10)) : Theme.outlined(Theme.SURFACE, Theme.STROKE, Theme.dpf(this, 10), 1));
+            b.setTextColor(state[0] ? Theme.BG : Theme.TEXT2);
+        };
+        style.run();
+        b.setOnClickListener(v -> { state[0] = !state[0]; style.run(); change.accept(state[0]); });
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.setMarginStart(Theme.dp(this, 6));
+        b.setLayoutParams(lp);
+        return b;
     }
 
     // ------------------------------------------------------------------ transport
@@ -521,7 +638,16 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         timeline.selectedClipId = null;
         timeline.clearRange();
         long at = engine.position();
-        boolean ok = engine.record(target, at, prefs.audioSource(), findInputDevice(), prefs.playOthers());
+        boolean withOthers = project.beatMode || prefs.playOthers();
+        boolean othersHaveAudio = false;
+        for (Track o : project.tracks) if (o != target && !o.clips.isEmpty() && project.audible(o)) othersHaveAudio = true;
+        withOthers = withOthers && othersHaveAudio;
+        int preroll = prefs.countdown(project.beatMode) * SR;
+        if (withOthers && !prefs.latencyMeasured() && !latencyHinted) {
+            latencyHinted = true;
+            Dialogs.toast(this, "نصيحة: سوّ «معايرة التزامن» من الإعدادات عشان صوتك يركب على الإيقاع بالضبط");
+        }
+        boolean ok = engine.record(target, at, prefs.audioSource(), findInputDevice(), withOthers, preroll);
         if (ok) {
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
             RecordService.start(this);
@@ -710,8 +836,10 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         if (engine.isBusy() && engine.state() != AudioEngine.State.RECORDING) engine.stop();
         if (engine.state() == AudioEngine.State.RECORDING) { Dialogs.toast(this, "أوقف التسجيل أول"); return; }
         List<Dialogs.Item> items = new ArrayList<>();
+        items.add(new Dialogs.Item(Icons.WAND, Theme.GREEN, "سلسلة القناة ⚡", "كل أدواتك المفضلة بضغطة وحدة", this::chainDialog));
         items.add(Dialogs.Item.header("تنظيف الصوت"));
         items.add(new Dialogs.Item(Icons.WAND, Theme.ACCENT, "إزالة الضوضاء بالذكاء الاصطناعي", "يشيل الضجة والمروحة والمكيف", this::denoiseDialog));
+        items.add(new Dialogs.Item(Icons.VOICE, Theme.ACCENT2, "إزالة صدى الغرفة", "يخفف الرنّة والصدى (للصدى الخفيف والمتوسط)", this::dereverbDialog));
         items.add(new Dialogs.Item(Icons.SILENCE, Theme.AMBER, "إزالة الصمت", "يقصّر الفراغات الطويلة بين الكلام", this::silenceDialog));
         items.add(new Dialogs.Item(Icons.FADE, Theme.ACCENT2, "مزيل الصفير (De-esser)", "يخفف حدّة السين والشين والصاد", this::deEsserDialog));
         items.add(new Dialogs.Item(Icons.GATE, Theme.GREEN, "بوابة الضوضاء", "تكتم الضجة الخفيفة بين الكلام", this::gateDialog));
@@ -1281,6 +1409,190 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         }, "جاري تغيير السرعة…", null);
     }
 
+    // ---- room echo
+
+    private void dereverbDialog() {
+        Target g = target();
+        if (g == null) return;
+        LinearLayout box = box(g);
+        Dialogs.Slider strength = new Dialogs.Slider(this, "القوة", 0, 100, 100, 60, v -> Math.round(v) + "%");
+        box.addView(strength.view);
+        box.addView(Dialogs.note(this, "يخفف ذيل الصدى بعد الكلمات. مفيد للغرف الفاضية. لو الصوت صار «ناشف» زيادة نزّل القوة."));
+        showFx("إزالة صدى الغرفة", box, g, () -> stream(() -> new DeReverb(SR, strength.get() / 100f)),
+                "جاري إزالة الصدى…", null);
+    }
+
+    // ---- channel chain
+
+    private void chainDialog() {
+        Target g = target();
+        if (g == null) return;
+        ChainConfig cfg = ChainConfig.fromJson(prefs.chain());
+        LinearLayout box = box(g);
+        Switch dn = styledSwitch("1. إزالة الضوضاء", cfg.denoise);
+        Dialogs.Slider dnS = new Dialogs.Slider(this, "القوة", 0, 100, 100, cfg.denoiseStrength * 100, v -> Math.round(v) + "%");
+        Switch dr = styledSwitch("2. إزالة صدى الغرفة", cfg.dereverb);
+        Dialogs.Slider drS = new Dialogs.Slider(this, "القوة", 0, 100, 100, cfg.dereverbStrength * 100, v -> Math.round(v) + "%");
+        Switch si = styledSwitch("3. إزالة الصمت", cfg.silence);
+        Dialogs.Slider siMin = new Dialogs.Slider(this, "أي فراغ أطول من", 0.3f, 3f, 27, cfg.silenceMin, v -> fmtSec(v));
+        Dialogs.Slider siKeep = new Dialogs.Slider(this, "خلّه بطول", 0.1f, 1f, 18, cfg.silenceKeep, v -> fmtSec(v));
+        Switch de = styledSwitch("4. مزيل الصفير", cfg.deess);
+        Dialogs.Slider deS = new Dialogs.Slider(this, "القوة", 0, 100, 100, cfg.deessStrength * 100, v -> Math.round(v) + "%");
+        Switch vo = styledSwitch("5. مغيّر الهوية (بإعدادات المشروع)", cfg.voice);
+        Switch bc = styledSwitch("6. صوت إذاعي", cfg.broadcast);
+        Dialogs.Slider bcS = new Dialogs.Slider(this, "القوة", 0, 100, 100, cfg.broadcastAmount * 100, v -> Math.round(v) + "%");
+        Switch no = styledSwitch("7. توحيد المستوى", cfg.normalize);
+        final int[] nm = {cfg.normalizeMode};
+        View nmChips = Dialogs.chips(this, new String[]{"‎−16 LUFS", "‎−14 LUFS"}, nm[0], i -> nm[0] = i);
+        View[] rows = {dn, dnS.view, dr, drS.view, si, siMin.view, siKeep.view, de, deS.view, vo, bc, bcS.view, no, nmChips};
+        for (View v : rows) box.addView(v);
+        box.addView(Dialogs.note(this, "الترتيب ثابت ومدروس. الإعدادات تنحفظ وتصير «سلسلة قناتك» لكل مرة، والتطبيق كله ينتراجع بضغطة ↶."));
+        Runnable read = () -> {
+            cfg.denoise = dn.isChecked(); cfg.denoiseStrength = dnS.get() / 100f;
+            cfg.dereverb = dr.isChecked(); cfg.dereverbStrength = drS.get() / 100f;
+            cfg.silence = si.isChecked(); cfg.silenceMin = siMin.get(); cfg.silenceKeep = siKeep.get();
+            cfg.deess = de.isChecked(); cfg.deessStrength = deS.get() / 100f;
+            cfg.voice = vo.isChecked();
+            cfg.broadcast = bc.isChecked(); cfg.broadcastAmount = bcS.get() / 100f;
+            cfg.normalize = no.isChecked(); cfg.normalizeMode = nm[0];
+            prefs.chain(cfg.toJson());
+        };
+        final Dialog[] d = new Dialog[1];
+        d[0] = Dialogs.panel(this, "سلسلة القناة", box, "طبّق الحين", () -> {
+            read.run();
+            if (cfg.steps() == 0) { Dialogs.toast(this, "شغّل أداة وحدة على الأقل"); return; }
+            runChain(g, cfg);
+        }, "حفظ بس", () -> { read.run(); d[0].dismiss(); Dialogs.toast(this, "انحفظت السلسلة"); });
+    }
+
+    /** Run the chain on a private copy of the track, then swap it in as one undo step. */
+    private void runChain(Target g, ChainConfig cfg) {
+        AtomicBoolean cancelled = new AtomicBoolean();
+        Dialogs.ProgressCard card = Dialogs.progress(this, "سلسلة القناة…", () -> cancelled.set(true));
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        final VoiceIdentity.Params vp = new VoiceIdentity.Params();
+        vp.pitch = project.voicePitch; vp.formant = project.voiceFormant; vp.variation = project.voiceVariation;
+        vp.tilt = project.voiceTilt; vp.seed = project.voiceSeed;
+        worker.execute(() -> {
+            Track work = g.snapshot.copy();
+            long from = g.from, to = g.to;
+            String err = null;
+            int total = cfg.steps(), done = 0;
+            try {
+                if (cfg.denoise) {
+                    final DeepFilter f = new DeepFilter(loadDenoiseModel(), cfg.denoiseStrength, threads());
+                    try { to = step(work, from, to, f, card, cancelled, done++, total); } finally { f.close(); }
+                }
+                if (cfg.dereverb) to = step(work, from, to, new DeReverb(SR, cfg.dereverbStrength), card, cancelled, done++, total);
+                if (cfg.silence) {
+                    float[] sample = FxRunner.render(work, from, (int) Math.min(to - from, 30L * SR), sources);
+                    float thr = NoiseGate.estimateThresholdDb(sample, SR) + 2f;
+                    final int k = done++;
+                    List<Dynamics.Span> spans = FxRunner.findSilence(work, from, to, thr, Math.max(cfg.silenceMin, cfg.silenceKeep + 0.05f), sources,
+                            f -> { card.update((k + f) / total); return !cancelled.get(); });
+                    long half = Math.round(cfg.silenceKeep * SR / 2);
+                    for (int i = spans.size() - 1; i >= 0; i--) {
+                        long a = spans.get(i).start + half, b = spans.get(i).end - half;
+                        if (b - a < SR / 20) continue;
+                        Edits.rippleDeleteTrack(work, a, b);
+                        to -= b - a;
+                    }
+                }
+                if (cfg.deess) {
+                    float[] sample = FxRunner.render(work, from, (int) Math.min(to - from, 30L * SR), sources);
+                    float thr = Dynamics.DeEsser.suggestThreshold(sample, SR, 5500f) - 2f - 8f * cfg.deessStrength;
+                    to = step(work, from, to, new Dynamics.DeEsser(SR, 5500f, thr, 3f + 9f * cfg.deessStrength), card, cancelled, done++, total);
+                }
+                if (cfg.voice) {
+                    final int k = done++;
+                    String src = FxRunner.processOffline(work, from, to, new VoiceIdentity(SR, vp), sources,
+                            f -> { card.update((k + f) / total); return !cancelled.get(); });
+                    FxRunner.replace(work, from, to, src);
+                }
+                if (cfg.broadcast) {
+                    float[] sample = FxRunner.render(work, from, (int) Math.min(to - from, 30L * SR), sources);
+                    to = step(work, from, to, Dynamics.broadcast(SR, cfg.broadcastAmount, sample), card, cancelled, done++, total);
+                }
+                if (cfg.normalize) {
+                    Loudness.Meter meter = new Loudness.Meter(SR);
+                    for (long p = from; p < to; p += 65536) {
+                        float[] b = FxRunner.render(work, p, (int) Math.min(65536, to - p), sources);
+                        meter.add(b, 0, b.length);
+                    }
+                    float lufs = meter.integrated();
+                    if (lufs > -69f) {
+                        float d = Math.max(-20f, Math.min(20f, (cfg.normalizeMode == 0 ? -16f : -14f) - lufs));
+                        to = step(work, from, to, new Dynamics.Gain(d), card, cancelled, done++, total);
+                    }
+                }
+            } catch (Progress.Cancelled e) {
+                err = "";
+            } catch (OutOfMemoryError e) {
+                err = "الذاكرة ما كفت. جرّب على جزء أصغر.";
+            } catch (Throwable e) {
+                err = e.getMessage() == null ? e.toString() : e.getMessage();
+            }
+            final String fe = err;
+            final long newTo = to;
+            runOnUiThread(() -> {
+                card.dismiss();
+                getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                if (fe != null) { if (!fe.isEmpty()) Dialogs.message(this, "ما زبطت", fe); return; }
+                Track live = trackById(g.track.id);
+                if (live == null) return;
+                history.save(project);
+                live.clips.clear();
+                live.clips.addAll(work.clips);
+                live.sort();
+                if (timeline.hasRange()) timeline.selB = newTo;
+                timeline.selectedClipId = null;
+                afterEdit(true);
+                Dialogs.toast(this, "خلصت السلسلة ✓  (تقدر تتراجع ↶)");
+            });
+        });
+    }
+
+    /** One streaming step of the chain on the working track. Returns the (unchanged) end. */
+    private long step(Track work, long from, long to, BlockFx fx, Dialogs.ProgressCard card, AtomicBoolean cancelled,
+                      int index, int total) throws IOException {
+        String src = FxRunner.process(work, from, to, FxRunner.defaultContext(), fx, sources,
+                f -> { card.update((index + f) / total); return !cancelled.get(); });
+        FxRunner.replace(work, from, to, src);
+        return to;
+    }
+
+    // ---- sync calibration
+
+    private void calibrate(Dialogs.Slider target) {
+        if (engine.isBusy()) engine.stop();
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_MIC);
+            return;
+        }
+        AtomicBoolean cancelled = new AtomicBoolean();
+        Dialogs.ProgressCard card = Dialogs.progress(this, "أسمع النقرات… خلك هادي", () -> cancelled.set(true));
+        worker.execute(() -> {
+            float ms = -1;
+            String err = null;
+            try {
+                ms = Calibrator.measure(this, f -> { card.update(f); return !cancelled.get(); });
+            } catch (Progress.Cancelled e) {
+                err = "";
+            } catch (Throwable e) {
+                err = e.getMessage() == null ? e.toString() : e.getMessage();
+            }
+            final float fm = ms;
+            final String fe = err;
+            runOnUiThread(() -> {
+                card.dismiss();
+                if (fe != null) { if (!fe.isEmpty()) Dialogs.message(this, "المعايرة ما زبطت", fe); return; }
+                prefs.latencyMs(fm);
+                target.set(fm);
+                Dialogs.message(this, "تمت المعايرة ✓", "تأخير جوالك " + Math.round(fm) + " ms. التسجيلات على الإيقاع بتنضبط على هالأساس تلقائيًا.");
+            });
+        });
+    }
+
     // ------------------------------------------------------------------ import
 
     private void pickImport() {
@@ -1554,12 +1866,29 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         box.addView(Dialogs.note(this, "مفيد لما تخطي: ترجع للمكان وتكمل، والباقي القديم ينشال."));
         Switch others = styledSwitch("شغّل باقي المسارات وقت التسجيل", prefs.playOthers());
         box.addView(others);
-        box.addView(Dialogs.note(this, "استخدم سماعة عشان الصوت ما يدخل المايك."));
+        box.addView(Dialogs.note(this, "استخدم سماعة عشان الصوت ما يدخل المايك. (مشاريع الإيقاع تشغّلها دايمًا.)"));
+        final int[] cdVoice = {prefs.countdown(false)}, cdBeat = {prefs.countdown(true)};
+        int[] opts = {0, 3, 5};
+        box.addView(Dialogs.note(this, "عدّ تنازلي قبل التسجيل"));
+        box.addView(Dialogs.chips(this, new String[]{"بدون", "3 ث", "5 ث"}, java.util.Arrays.binarySearch(opts, cdVoice[0]) < 0 ? 0 : java.util.Arrays.binarySearch(opts, cdVoice[0]), i -> cdVoice[0] = opts[i]));
+        box.addView(Dialogs.note(this, "عدّ تنازلي في مشاريع الإيقاع"));
+        box.addView(Dialogs.chips(this, new String[]{"بدون", "3 ث", "5 ث"}, java.util.Arrays.binarySearch(opts, cdBeat[0]) < 0 ? 1 : java.util.Arrays.binarySearch(opts, cdBeat[0]), i -> cdBeat[0] = opts[i]));
+        box.addView(Dialogs.note(this, "تزامن التسجيل مع الإيقاع"));
+        Dialogs.Slider lat = new Dialogs.Slider(this, "تأخير الجوال", 0, 500, 500, prefs.latencyMs(), v -> Math.round(v) + " ms");
+        box.addView(lat.view);
+        box.addView(Dialogs.button(this, "معايرة تلقائية", false, () -> calibrate(lat)));
+        box.addView(Dialogs.note(this, (prefs.latencyMeasured() ? "تم القياس. " : "ما انقاس للحين. ")
+                + "المعايرة تشغّل نقرات من سماعة الجوال وتسمعها بالمايك: فك السماعات، ارفع الصوت، وخلك في مكان هادي."));
         Dialogs.panel(this, "الإعدادات", box, "حفظ", () -> {
             prefs.micMode(mic[0]);
             prefs.inputDevice(idsList.get(dev[0]));
             prefs.replaceToEnd(replace.isChecked());
             prefs.playOthers(others.isChecked());
+            prefs.countdown(false, cdVoice[0]);
+            prefs.countdown(true, cdBeat[0]);
+            if (Math.abs(lat.get() - prefs.latencyMs()) > 0.5f || !prefs.latencyMeasured()) {
+                if (Math.abs(lat.get() - prefs.latencyMs()) > 0.5f) prefs.latencyMs(lat.get());
+            }
             updateMicChip();
         }, "إلغاء", null);
     }

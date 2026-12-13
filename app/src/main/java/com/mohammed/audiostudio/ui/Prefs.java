@@ -37,6 +37,22 @@ public final class Prefs {
 
     public void playOthers(boolean v) { sp.edit().putBoolean("playOthers", v).apply(); }
 
+    /** Delay between what you hear and what the mic records, in ms (measured or set by hand). */
+    public float latencyMs() { return sp.getFloat("latencyMs", 150f); }
+
+    public void latencyMs(float v) { sp.edit().putFloat("latencyMs", v).putBoolean("latencyMeasured", true).apply(); }
+
+    public boolean latencyMeasured() { return sp.getBoolean("latencyMeasured", false); }
+
+    /** Count-in seconds before recording: normal projects and beat projects. */
+    public int countdown(boolean beat) { return sp.getInt(beat ? "countBeat" : "countVoice", beat ? 3 : 0); }
+
+    public void countdown(boolean beat, int s) { sp.edit().putInt(beat ? "countBeat" : "countVoice", s).apply(); }
+
+    public String chain() { return sp.getString("chain", null); }
+
+    public void chain(String json) { sp.edit().putString("chain", json).apply(); }
+
     public boolean exportWav() { return sp.getBoolean("exportWav", false); }
 
     public void exportWav(boolean v) { sp.edit().putBoolean("exportWav", v).apply(); }

@@ -39,6 +39,7 @@ public final class TimelineView extends View {
         void afterEdit(boolean structural);
         void onAddTrack();
         void onTrackMenu(int trackIndex);
+        void onMarkerTap(com.mohammed.audiostudio.model.Marker m);
     }
 
     private enum Mode { NONE, PAN, MOVE, TRIM_L, TRIM_R, SELECT, SEL_A, SEL_B, SCRUB, ZOOM }
@@ -272,6 +273,14 @@ public final class TimelineView extends View {
             text.setTextAlign(Paint.Align.LEFT);
             c.drawText("مسار جديد", headerW + Theme.dpf(getContext(), 12), addTop + addH / 2f + text.getTextSize() / 3f, text);
         }
+        // Markers across the lanes
+        paint.setColor(Theme.alpha(Theme.AMBER, 0.55f));
+        for (com.mohammed.audiostudio.model.Marker m : p.markers) {
+            float mx = xOf(m.pos);
+            if (mx < headerW || mx > w) continue;
+            for (float y = rulerH; y < h; y += Theme.dpf(getContext(), 8))
+                c.drawRect(mx, y, mx + Theme.dpf(getContext(), 1.5f), Math.min(h, y + Theme.dpf(getContext(), 4)), paint);
+        }
         drawHeaders(c, p, recTrack);
         drawRuler(c, w);
         // Playhead
@@ -486,6 +495,20 @@ public final class TimelineView extends View {
             else label = Theme.time(ts / 10 * sr, sr, false);
             c.drawText(label, x + Theme.dpf(getContext(), 3), rulerH * 0.5f, small);
         }
+        // Marker flags
+        for (com.mohammed.audiostudio.model.Marker m : host.project().markers) {
+            float mx = xOf(m.pos);
+            if (mx < headerW - 200 || mx > w) continue;
+            String lab = m.label == null || m.label.isEmpty() ? "•" : (m.label.length() > 10 ? m.label.substring(0, 10) + "…" : m.label);
+            small.setTextAlign(Paint.Align.LEFT);
+            float tw = small.measureText(lab) + Theme.dpf(getContext(), 8);
+            r.set(mx, Theme.dpf(getContext(), 2), mx + tw, rulerH * 0.52f);
+            paint.setColor(Theme.AMBER);
+            c.drawRoundRect(r, Theme.dpf(getContext(), 4), Theme.dpf(getContext(), 4), paint);
+            small.setColor(Theme.BG);
+            c.drawText(lab, mx + Theme.dpf(getContext(), 4), rulerH * 0.42f, small);
+        }
+        small.setColor(Theme.TEXT2);
         // Selection band and handles
         if (hasRange()) {
             float x1 = xOf(selA), x2 = xOf(selB);
@@ -685,7 +708,17 @@ public final class TimelineView extends View {
     private void tap(float x, float y) {
         Project p = host.project();
         if (y < rulerH) {
-            if (x >= headerW) host.onSeek(sampleAt(x));
+            if (x < headerW) return;
+            com.mohammed.audiostudio.model.Marker hit = null;
+            float best = Float.MAX_VALUE;
+            float near = Theme.dpf(getContext(), 10), flag = Theme.dpf(getContext(), 60);
+            for (com.mohammed.audiostudio.model.Marker m : p.markers) {
+                float d = x - xOf(m.pos);
+                boolean onFlag = y < rulerH * 0.6f && d >= -near && d <= flag;
+                if ((onFlag || Math.abs(d) < near) && Math.abs(d) < best) { hit = m; best = Math.abs(d); }
+            }
+            if (hit != null) host.onMarkerTap(hit);
+            else host.onSeek(sampleAt(x));
             return;
         }
         if (inAddRow(y)) {

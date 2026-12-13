@@ -34,9 +34,12 @@ public final class AudioEngine {
     public static final class Take {
         public final String trackId, sourceId;
         public final long start, length;
+        /** Other tracks were playing while this was recorded (needs latency compensation). */
+        public final boolean withPlayback;
 
-        Take(String trackId, String sourceId, long start, long length) {
+        Take(String trackId, String sourceId, long start, long length, boolean withPlayback) {
             this.trackId = trackId; this.sourceId = sourceId; this.start = start; this.length = length;
+            this.withPlayback = withPlayback;
         }
     }
 
@@ -68,6 +71,8 @@ public final class AudioEngine {
     private volatile String recTrackId;
     private volatile String recError;
     private volatile AudioRecord currentRec;
+    private volatile long prerollLeft;
+    private volatile boolean recWithPlayback;
 
     public AudioEngine(Sources sources) { this.sources = sources; }
 
@@ -226,6 +231,18 @@ public final class AudioEngine {
      */
     @SuppressLint("MissingPermission")
     public boolean record(Track target, long at, int audioSource, AudioDeviceInfo device, boolean playOthers) {
+        return record(target, at, audioSource, device, playOthers, 0);
+    }
+
+    /** Samples of count-in still to go before the take really starts. */
+    public long prerollRemaining() { return state == State.RECORDING ? prerollLeft : 0; }
+
+    /**
+     * @param preroll count-in in samples: the other tracks start this much earlier and the first
+     *                preroll samples from the mic are thrown away.
+     */
+    @SuppressLint("MissingPermission")
+    public boolean record(Track target, long at, int audioSource, AudioDeviceInfo device, boolean playOthers, int preroll) {
         if (state != State.IDLE) stop();
         AudioRecord rec = createRecorder(audioSource, true);
         boolean isFloat = true;
@@ -256,6 +273,8 @@ public final class AudioEngine {
         recStart = Math.max(0, at);
         recTrackId = target.id;
         recError = null;
+        prerollLeft = Math.max(0, preroll);
+        recWithPlayback = playOthers;
         recRun = true;
         setState(State.RECORDING);
         final AudioRecord r = rec;
@@ -263,7 +282,7 @@ public final class AudioEngine {
         final boolean f = isFloat;
         recThread = new Thread(() -> recordLoop(r, w, f), "record");
         recThread.start();
-        if (playOthers) play(recStart, target.id, false);
+        if (playOthers) play(recStart - prerollLeft, target.id, false);
         return true;
     }
 
@@ -298,7 +317,12 @@ public final class AudioEngine {
                 }
                 if (n < 0) { recError = "انقطع المايك (" + n + ")"; break; }
                 if (n == 0) continue;
-                w.write(fb, 0, n);
+                int off = 0;
+                if (prerollLeft > 0) {
+                    off = (int) Math.min(n, prerollLeft);
+                    prerollLeft -= off;
+                }
+                if (n - off > 0) w.write(fb, off, n - off);
                 for (int i = 0; i < n; i++) peak = Math.max(peak, Math.abs(fb[i]));
                 long now = System.currentTimeMillis();
                 if (now - lastLevel > 40) {
@@ -345,7 +369,8 @@ public final class AudioEngine {
             sources.setLive(w.id(), null);
             long len = w.length();
             position = recStart + len;
-            if (len > 0) take = new Take(recTrackId, w.id(), recStart, len);
+            if (len > 0) take = new Take(recTrackId, w.id(), recStart, len, recWithPlayback);
+            prerollLeft = 0;
         }
         writer = null;
         return take;

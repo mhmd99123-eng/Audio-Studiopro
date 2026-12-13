@@ -102,6 +102,17 @@ public final class Session {
                 c.srcStart = 0;
                 c.start = take.start;
                 c.length = take.length;
+                if (take.withPlayback) {
+                    // What you hear reaches the file late: move the take earlier by the measured delay.
+                    long lat = Math.max(0, Math.round(prefs.latencyMs() * Project.SAMPLE_RATE / 1000.0));
+                    long shift = Math.min(lat, c.length - Edits.MIN_LENGTH);
+                    if (shift > 0) {
+                        long newStart = c.start - shift;
+                        if (newStart < 0) { c.srcStart = -newStart; newStart = 0; }
+                        c.start = newStart;
+                        c.length -= c.srcStart;
+                    }
+                }
                 c.fadeIn = Edits.EDGE_FADE;
                 c.fadeOut = Edits.EDGE_FADE;
                 c.clampFades();

@@ -137,4 +137,14 @@ public class DspTest {
         assertEquals(SR, s.get(0).start, SR / 50);
         assertEquals(2 * SR, s.get(0).end, SR / 50);
     }
+
+    @Test public void deReverbKeepsDirectSound() {
+        float[] x = new float[SR];
+        x[20000] = 1f;
+        float[] y = BlockFx.runArray(new DeReverb(SR, 0.6f), x, Progress.NONE);
+        int best = 0;
+        for (int i = 0; i < y.length; i++) if (Math.abs(y[i]) > Math.abs(y[best])) best = i;
+        assertEquals(20000, best);
+        assertEquals(1f, y[best], 0.05f);
+    }
 }
