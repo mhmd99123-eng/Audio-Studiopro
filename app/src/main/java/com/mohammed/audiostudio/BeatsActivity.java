@@ -166,6 +166,12 @@ public final class BeatsActivity extends Activity {
             texts.addView(Theme.text(this, b.name, 15, Theme.TEXT, true));
             texts.addView(Theme.text(this, beatMeta(b), 12, Theme.TEXT2, false));
             row.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            if (!b.builtin) {
+                IconButton del = new IconButton(this, Icons.DELETE, null).color(Theme.RED).scale(0.42f);
+                del.setContentDescription("حذف");
+                del.setOnClickListener(v -> confirmDelete(b));
+                row.addView(del, new LinearLayout.LayoutParams(Theme.dp(this, 40), Theme.dp(this, 40)));
+            }
             TextView rec = Dialogs.button(this, "سجّل عليه", true, () -> startOnBeat(b));
             row.addView(rec);
             row.setOnLongClickListener(v -> { beatMenu(b); return true; });
@@ -206,6 +212,23 @@ public final class BeatsActivity extends Activity {
     }
 
 
+    private void confirmDelete(BeatStore.Beat b) {
+        boolean used = BeatStore.usedBy(store, b.id);
+        String msg = "«" + b.name + "» بينحذف من مكتبة الإيقاعات."
+                + (used ? "\n\nفيه مشاريع تستخدمه، وبيبقى محفوظ داخلها فما تخرب." : "");
+        Dialogs.confirm(this, "حذف الإيقاع؟", msg, "حذف", () -> {
+            preview.stop();
+            playingBeat = null;
+            try {
+                beats.deleteKeepingProjects(store, b);
+            } catch (Exception e) {
+                Dialogs.message(this, "خطأ", "ما قدرت أحذفه: " + e.getMessage());
+            }
+            refreshBeats();
+            Dialogs.toast(this, "انحذف ✓");
+        });
+    }
+
     private void beatMenu(BeatStore.Beat b) {
         List<Dialogs.Item> items = new ArrayList<>();
         items.add(new Dialogs.Item(Icons.TRACK, Theme.ACCENT2, "إعادة تسمية", null, () ->
@@ -213,14 +236,7 @@ public final class BeatsActivity extends Activity {
                     try { beats.rename(b, n); } catch (Exception ignored) { }
                     refreshBeats();
                 })));
-        if (!b.builtin) items.add(new Dialogs.Item(Icons.DELETE, Theme.RED, "حذف من المكتبة", null, () -> {
-            if (BeatStore.usedBy(store, b.id)) {
-                Dialogs.message(this, "مستخدم", "فيه مشاريع تستخدم هذا الإيقاع. احذف المشاريع أول أو خلّه.");
-                return;
-            }
-            beats.delete(b);
-            refreshBeats();
-        }));
+        if (!b.builtin) items.add(new Dialogs.Item(Icons.DELETE, Theme.RED, "حذف من المكتبة", null, () -> confirmDelete(b)));
         Dialogs.sheet(this, b.name, items);
     }
 

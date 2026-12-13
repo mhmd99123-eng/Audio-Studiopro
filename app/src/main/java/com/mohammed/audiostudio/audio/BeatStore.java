@@ -191,6 +191,23 @@ public final class BeatStore {
         return p;
     }
 
+    /** Delete a user beat; projects that use it get their own copy first so they keep working. */
+    public void deleteKeepingProjects(ProjectStore store, Beat b) throws IOException {
+        if (b.builtin) return;
+        for (Project p : store.list()) {
+            if (!p.usedSources().contains(b.id)) continue;
+            File d = store.sourcesDir(p.id);
+            //noinspection ResultOfMethodCallIgnored
+            d.mkdirs();
+            File f = new File(d, b.id + ".f32");
+            if (!f.exists()) java.nio.file.Files.copy(sources.file(b.id).toPath(), f.toPath());
+            File pk = sources.peakFile(b.id);
+            File pk2 = new File(d, b.id + ".pk");
+            if (pk.exists() && !pk2.exists()) java.nio.file.Files.copy(pk.toPath(), pk2.toPath());
+        }
+        delete(b);
+    }
+
     /** True when a project still needs this beat file (so it should not be deleted). */
     public static boolean usedBy(ProjectStore store, String beatId) {
         for (Project p : store.list()) if (p.usedSources().contains(beatId)) return true;

@@ -755,8 +755,56 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         pendingRecord = false;
     }
 
+    /** Headphones connected (wired, USB or Bluetooth)? Returns null when none, else a name. */
+    private String headphones() {
+        AudioManager am = getSystemService(AudioManager.class);
+        if (am == null) return null;
+        String bt = null;
+        for (AudioDeviceInfo d : am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
+            switch (d.getType()) {
+                case AudioDeviceInfo.TYPE_WIRED_HEADSET:
+                case AudioDeviceInfo.TYPE_WIRED_HEADPHONES:
+                case AudioDeviceInfo.TYPE_USB_HEADSET:
+                case AudioDeviceInfo.TYPE_USB_DEVICE:
+                    return "wired";
+                case AudioDeviceInfo.TYPE_BLUETOOTH_A2DP:
+                case AudioDeviceInfo.TYPE_BLUETOOTH_SCO:
+                    bt = "bt";
+                    break;
+                default:
+                    if (Build.VERSION.SDK_INT >= 31 && d.getType() == AudioDeviceInfo.TYPE_BLE_HEADSET) bt = "bt";
+            }
+        }
+        return bt;
+    }
+
+    private boolean recordWithoutBeat;
+    private boolean btHinted;
+
     private void startRecording() {
         if (engine.state() == AudioEngine.State.PLAYING) engine.stop();
+        // Recording over other tracks needs headphones, or the speaker gets recorded too.
+        boolean wantsOthers = project.beatMode || prefs.playOthers();
+        boolean othersAudio = false;
+        Track tgt = timeline.selectedTrackOrNull();
+        for (Track o : project.tracks) if (o != tgt && !o.clips.isEmpty() && project.audible(o)) othersAudio = true;
+        if (wantsOthers && othersAudio && !recordWithoutBeat) {
+            String hp = headphones();
+            if (hp == null) {
+                TextView t = Theme.text(this, "عشان الإيقاع ما يدخل المايك وينسجل مرتين، لازم تسمعه من سماعة (سلكية أو بلوتوث).\n\nوصّل السماعة وارجع اضغط تسجيل.", 15, Theme.TEXT2, false);
+                t.setLineSpacing(0, 1.25f);
+                Dialogs.panel(this, "🎧 وصّل السماعة", t, "تمام", null, "سجّل بدون الإيقاع", () -> {
+                    recordWithoutBeat = true;
+                    startRecording();
+                    recordWithoutBeat = false;
+                });
+                return;
+            }
+            if ("bt".equals(hp) && !btHinted) {
+                btHinted = true;
+                Dialogs.toast(this, "سماعة البلوتوث فيها تأخير. سوّ «معايرة التزامن» وهي شغّالة عشان التسجيل يركب على الإيقاع");
+            }
+        }
         Track target = timeline.selectedTrackOrNull();
         if (target == null) {
             if (project.tracks.isEmpty()) project.addTrack("مسار 1");
@@ -766,7 +814,7 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         timeline.selectedClipId = null;
         timeline.clearRange();
         long at = engine.position();
-        boolean withOthers = project.beatMode || prefs.playOthers();
+        boolean withOthers = (project.beatMode || prefs.playOthers()) && !recordWithoutBeat;
         boolean othersHaveAudio = false;
         for (Track o : project.tracks) if (o != target && !o.clips.isEmpty() && project.audible(o)) othersHaveAudio = true;
         withOthers = withOthers && othersHaveAudio;
@@ -785,13 +833,25 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         updateUi();
     }
 
+    /**
+     * The mic to record from. A mic chosen in the settings wins. In automatic mode an external
+     * USB mic (like a DJI receiver) is used, otherwise always the phone's own mic, even when
+     * headphones with a mic are plugged in (you listen in the headphones, the phone records).
+     */
     private AudioDeviceInfo findInputDevice() {
-        int id = prefs.inputDevice();
-        if (id == 0) return null;
         AudioManager am = getSystemService(AudioManager.class);
         if (am == null) return null;
-        for (AudioDeviceInfo d : am.getDevices(AudioManager.GET_DEVICES_INPUTS)) if (d.getId() == id) return d;
-        return null;
+        AudioDeviceInfo[] all = am.getDevices(AudioManager.GET_DEVICES_INPUTS);
+        int id = prefs.inputDevice();
+        if (id != 0) {
+            for (AudioDeviceInfo d : all) if (d.getId() == id) return d;
+        }
+        AudioDeviceInfo builtin = null;
+        for (AudioDeviceInfo d : all) {
+            if (d.getType() == AudioDeviceInfo.TYPE_USB_DEVICE || d.getType() == AudioDeviceInfo.TYPE_USB_ACCESSORY) return d;
+            if (builtin == null && d.getType() == AudioDeviceInfo.TYPE_BUILTIN_MIC) builtin = d;
+        }
+        return builtin;
     }
 
     /** Put a finished take on its track. */
@@ -2339,17 +2399,10 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
             if (r != null && deviceName(r) != null) return deviceName(r);
         }
         AudioDeviceInfo chosen = findInputDevice();
-        if (chosen != null) return deviceName(chosen);
-        // Automatic: Android prefers a plugged-in mic over the phone's own.
-        AudioDeviceInfo best = null;
-        for (AudioDeviceInfo d : inputs()) {
-            int t = d.getType();
-            boolean external = t == AudioDeviceInfo.TYPE_USB_DEVICE || t == AudioDeviceInfo.TYPE_USB_HEADSET
-                    || t == AudioDeviceInfo.TYPE_USB_ACCESSORY || t == AudioDeviceInfo.TYPE_WIRED_HEADSET;
-            if (external) { best = d; break; }
-            if (best == null && t == AudioDeviceInfo.TYPE_BUILTIN_MIC) best = d;
-        }
-        return best != null ? deviceName(best) : "مايك الجوال";
+        if (chosen != null && deviceName(chosen) != null) return deviceName(chosen);
+        // Automatic: same rule as findInputDevice().
+        AudioDeviceInfo best = findInputDevice();
+        return best != null && deviceName(best) != null ? deviceName(best) : "مايك الجوال";
     }
 
     private void updateMicChip() {
@@ -2368,7 +2421,7 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         }
         List<Dialogs.Item> items = new ArrayList<>();
         items.add(new Dialogs.Item(Icons.MIC, prefs.inputDevice() == 0 ? Theme.ACCENT : Theme.TEXT2, "تلقائي",
-                "يستخدم المايك الموصّل، وإذا ما فيه يستخدم مايك الجوال", () -> { prefs.inputDevice(0); updateMicChip(); }));
+                "مايك USB إذا موصّل، وإلا مايك الجوال (حتى لو لابس سماعة)", () -> { prefs.inputDevice(0); updateMicChip(); }));
         for (AudioDeviceInfo d : inputs()) {
             final int id = d.getId();
             items.add(new Dialogs.Item(Icons.MIC, prefs.inputDevice() == id ? Theme.ACCENT : Theme.TEXT2, deviceName(d), null,
@@ -2436,7 +2489,7 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         box.addView(lat.view);
         box.addView(Dialogs.button(this, "معايرة تلقائية", false, () -> calibrate(lat)));
         box.addView(Dialogs.note(this, (prefs.latencyMeasured() ? "تم القياس. " : "ما انقاس للحين. ")
-                + "المعايرة تشغّل نقرات من سماعة الجوال وتسمعها بالمايك: فك السماعات، ارفع الصوت، وخلك في مكان هادي."));
+                + "المعايرة تشغّل نقرات وتسمعها بالمايك. سوّها بنفس السماعة اللي تسجّل فيها: شغّلها وقرّب سماعة الأذن من مايك الجوال (لا تلبسها)، وخلك في مكان هادي."));
         Dialogs.panel(this, "الإعدادات", box, "حفظ", () -> {
             prefs.micMode(mic[0]);
             prefs.inputDevice(idsList.get(dev[0]));
