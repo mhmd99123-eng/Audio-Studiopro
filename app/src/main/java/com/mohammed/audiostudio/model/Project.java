@@ -1,0 +1,126 @@
+package com.mohammed.audiostudio.model;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Random;
+import java.util.Set;
+
+public final class Project {
+    public static final int SAMPLE_RATE = 48000;
+
+    public String id;
+    public String name;
+    public long created, modified;
+    public final int sampleRate = SAMPLE_RATE;
+    public final List<Track> tracks = new ArrayList<>();
+
+    /** Voice identity settings last used in this project, and its secret contour seed. */
+    public float voicePitch = -2f, voiceFormant = 0.92f, voiceVariation = 0.4f, voiceTilt = 0f;
+    public long voiceSeed;
+    public float denoiseStrength = 0.9f;
+
+    public static Project create(String name) {
+        Project p = new Project();
+        p.id = Ids.next();
+        p.name = name;
+        p.created = p.modified = System.currentTimeMillis();
+        p.voiceSeed = new Random().nextLong();
+        p.addTrack("مسار 1");
+        return p;
+    }
+
+    public Track addTrack(String trackName) {
+        Track t = new Track();
+        t.id = Ids.next();
+        t.name = trackName;
+        tracks.add(t);
+        return t;
+    }
+
+    public String nextTrackName() {
+        int n = tracks.size() + 1;
+        while (true) {
+            String candidate = "مسار " + n;
+            boolean used = false;
+            for (Track t : tracks) if (candidate.equals(t.name)) { used = true; break; }
+            if (!used) return candidate;
+            n++;
+        }
+    }
+
+    public long duration() {
+        long e = 0;
+        for (Track t : tracks) e = Math.max(e, t.end());
+        return e;
+    }
+
+    public boolean anySolo() {
+        for (Track t : tracks) if (t.solo) return true;
+        return false;
+    }
+
+    public boolean audible(Track t) {
+        if (t.mute) return false;
+        return !anySolo() || t.solo;
+    }
+
+    public Set<String> usedSources() {
+        Set<String> s = new HashSet<>();
+        for (Track t : tracks) for (Clip c : t.clips) s.add(c.src);
+        return s;
+    }
+
+    public JSONArray tracksJson() throws JSONException {
+        JSONArray a = new JSONArray();
+        for (Track t : tracks) a.put(t.toJson());
+        return a;
+    }
+
+    public void setTracks(JSONArray a) {
+        tracks.clear();
+        for (int i = 0; i < a.length(); i++) {
+            JSONObject o = a.optJSONObject(i);
+            if (o != null) tracks.add(Track.fromJson(o));
+        }
+    }
+
+    public JSONObject toJson() throws JSONException {
+        JSONObject o = new JSONObject();
+        o.put("version", 1);
+        o.put("id", id); o.put("name", name); o.put("created", created); o.put("modified", modified);
+        o.put("sampleRate", sampleRate);
+        o.put("tracks", tracksJson());
+        JSONObject v = new JSONObject();
+        v.put("pitch", voicePitch); v.put("formant", voiceFormant); v.put("variation", voiceVariation);
+        v.put("tilt", voiceTilt); v.put("seed", voiceSeed);
+        o.put("voice", v);
+        o.put("denoiseStrength", denoiseStrength);
+        return o;
+    }
+
+    public static Project fromJson(JSONObject o) {
+        Project p = new Project();
+        p.id = o.optString("id", Ids.next());
+        p.name = o.optString("name", "مشروع");
+        p.created = o.optLong("created", System.currentTimeMillis());
+        p.modified = o.optLong("modified", p.created);
+        JSONArray a = o.optJSONArray("tracks");
+        if (a != null) p.setTracks(a);
+        JSONObject v = o.optJSONObject("voice");
+        if (v != null) {
+            p.voicePitch = (float) v.optDouble("pitch", p.voicePitch);
+            p.voiceFormant = (float) v.optDouble("formant", p.voiceFormant);
+            p.voiceVariation = (float) v.optDouble("variation", p.voiceVariation);
+            p.voiceTilt = (float) v.optDouble("tilt", p.voiceTilt);
+            p.voiceSeed = v.optLong("seed", new Random().nextLong());
+        } else p.voiceSeed = new Random().nextLong();
+        p.denoiseStrength = (float) o.optDouble("denoiseStrength", p.denoiseStrength);
+        if (p.tracks.isEmpty()) p.addTrack("مسار 1");
+        return p;
+    }
+}

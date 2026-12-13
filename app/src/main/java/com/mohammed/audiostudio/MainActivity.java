@@ -1,0 +1,213 @@
+package com.mohammed.audiostudio;
+
+import android.app.Activity;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Intent;
+import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Bundle;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+
+import com.mohammed.audiostudio.audio.ProjectStore;
+import com.mohammed.audiostudio.model.Project;
+import com.mohammed.audiostudio.ui.Dialogs;
+import com.mohammed.audiostudio.ui.IconButton;
+import com.mohammed.audiostudio.ui.Icons;
+import com.mohammed.audiostudio.ui.Theme;
+
+import java.io.File;
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Date;
+import java.util.List;
+import java.util.Locale;
+
+/** Home: new recording and the list of projects. */
+public final class MainActivity extends Activity {
+    private ProjectStore store;
+    private LinearLayout list;
+
+    @Override
+    protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        store = new ProjectStore(getFilesDir());
+        getWindow().setStatusBarColor(Theme.BG);
+        getWindow().setNavigationBarColor(Theme.BG);
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setBackgroundColor(Theme.BG);
+        scroll.setFillViewport(true);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        int pad = Theme.dp(this, 20);
+        root.setPadding(pad, Theme.dp(this, 28), pad, pad);
+        scroll.addView(root);
+
+        root.addView(Theme.text(this, "أوديو ستوديو", 28, Theme.TEXT, true));
+        TextView sub = Theme.text(this, "سجّل، عدّل، نظّف الصوت، وغيّر هويته", 14, Theme.TEXT2, false);
+        sub.setPadding(0, Theme.dp(this, 2), 0, Theme.dp(this, 20));
+        root.addView(sub);
+
+        crashBanner(root);
+
+        root.addView(newButton());
+
+        TextView sec = Theme.text(this, "مشاريعك", 16, Theme.TEXT2, true);
+        sec.setPadding(0, Theme.dp(this, 26), 0, Theme.dp(this, 10));
+        root.addView(sec);
+
+        list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        root.addView(list);
+        setContentView(scroll);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        refresh();
+    }
+
+    private View newButton() {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.HORIZONTAL);
+        card.setGravity(Gravity.CENTER_VERTICAL);
+        int p = Theme.dp(this, 18);
+        card.setPadding(p, p, p, p);
+        GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TR_BL, new int[]{0xFF8B6CFF, 0xFF5B3DF0});
+        g.setCornerRadius(Theme.dpf(this, 22));
+        card.setBackground(g);
+        IconButton mic = new IconButton(this, Icons.MIC, null).color(Color.WHITE).background(0x33FFFFFF).scale(0.5f);
+        mic.setClickable(false);
+        card.addView(mic, new LinearLayout.LayoutParams(Theme.dp(this, 56), Theme.dp(this, 56)));
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        texts.setPadding(Theme.dp(this, 14), 0, 0, 0);
+        texts.addView(Theme.text(this, "تسجيل جديد", 20, Color.WHITE, true));
+        texts.addView(Theme.text(this, "مشروع جديد يبدأ بمسار للمايك", 13, 0xCCFFFFFF, false));
+        card.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        card.setOnClickListener(v -> createProject());
+        return card;
+    }
+
+    private void createProject() {
+        String name = "تسجيل " + new SimpleDateFormat("d/M HH:mm", Locale.US).format(new Date());
+        Project p = Project.create(name);
+        try {
+            store.save(p);
+        } catch (Exception e) {
+            Dialogs.message(this, "خطأ", "تعذّر إنشاء المشروع: " + e.getMessage());
+            return;
+        }
+        open(p.id);
+    }
+
+    private void open(String id) {
+        startActivity(new Intent(this, EditorActivity.class).putExtra("id", id));
+    }
+
+    private void refresh() {
+        list.removeAllViews();
+        List<Project> projects = store.list();
+        if (projects.isEmpty()) {
+            TextView t = Theme.text(this, "ما عندك مشاريع للحين. اضغط «تسجيل جديد» وابدأ.", 14, Theme.TEXT3, false);
+            t.setPadding(0, Theme.dp(this, 10), 0, 0);
+            list.addView(t);
+            return;
+        }
+        SimpleDateFormat df = new SimpleDateFormat("d MMM، HH:mm", new Locale("ar"));
+        for (Project p : projects) {
+            LinearLayout card = new LinearLayout(this);
+            card.setOrientation(LinearLayout.HORIZONTAL);
+            card.setGravity(Gravity.CENTER_VERTICAL);
+            int pad = Theme.dp(this, 14);
+            card.setPadding(pad, pad, pad, pad);
+            card.setBackground(Theme.rounded(Theme.SURFACE, Theme.dpf(this, 18)));
+            IconButton ic = new IconButton(this, Icons.VOICE, null).color(Theme.ACCENT2).background(Theme.alpha(Theme.ACCENT2, 0.14f)).scale(0.5f);
+            ic.setClickable(false);
+            card.addView(ic, new LinearLayout.LayoutParams(Theme.dp(this, 46), Theme.dp(this, 46)));
+            LinearLayout texts = new LinearLayout(this);
+            texts.setOrientation(LinearLayout.VERTICAL);
+            texts.setPadding(Theme.dp(this, 12), 0, 0, 0);
+            texts.addView(Theme.text(this, p.name, 16, Theme.TEXT, true));
+            String meta = Theme.duration(p.duration(), p.sampleRate) + "  •  " + p.tracks.size() + " مسار  •  " + df.format(new Date(p.modified));
+            texts.addView(Theme.text(this, meta, 12.5f, Theme.TEXT2, false));
+            card.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            IconButton more = new IconButton(this, Icons.MORE, null).color(Theme.TEXT2).scale(0.45f);
+            more.setOnClickListener(v -> projectMenu(p));
+            card.addView(more, new LinearLayout.LayoutParams(Theme.dp(this, 40), Theme.dp(this, 40)));
+            card.setOnClickListener(v -> open(p.id));
+            card.setOnLongClickListener(v -> { projectMenu(p); return true; });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.bottomMargin = Theme.dp(this, 10);
+            list.addView(card, lp);
+        }
+    }
+
+    private void projectMenu(Project p) {
+        List<Dialogs.Item> items = new ArrayList<>();
+        items.add(new Dialogs.Item(Icons.TRACK, Theme.ACCENT2, "إعادة تسمية", null, () ->
+                Dialogs.input(this, "اسم المشروع", p.name, name -> {
+                    p.name = name;
+                    try { store.save(p); } catch (Exception ignored) { }
+                    refresh();
+                })));
+        items.add(new Dialogs.Item(Icons.DUPLICATE, Theme.ACCENT, "نسخة من المشروع", "نسخة كاملة بكل الصوت", () -> {
+            try {
+                store.duplicate(p.id, p.name + " (نسخة)");
+            } catch (Exception e) {
+                Dialogs.message(this, "خطأ", "تعذّر النسخ: " + e.getMessage());
+            }
+            refresh();
+        }));
+        items.add(new Dialogs.Item(Icons.DELETE, Theme.RED, "حذف", "يحذف المشروع وكل تسجيلاته", () ->
+                Dialogs.confirm(this, "حذف المشروع؟", "«" + p.name + "» بيتحذف نهائيًا مع كل الصوت اللي فيه.", "حذف", () -> {
+                    store.delete(p.id);
+                    refresh();
+                })));
+        Dialogs.sheet(this, p.name, items);
+    }
+
+    private void crashBanner(LinearLayout root) {
+        File f = App.crashFile(this);
+        if (!f.exists()) return;
+        String report;
+        try {
+            report = new String(java.nio.file.Files.readAllBytes(f.toPath()), java.nio.charset.StandardCharsets.UTF_8);
+        } catch (Exception e) {
+            return;
+        }
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        int p = Theme.dp(this, 14);
+        card.setPadding(p, p, p, p);
+        card.setBackground(Theme.outlined(Theme.alpha(Theme.RED, 0.10f), Theme.alpha(Theme.RED, 0.5f), Theme.dpf(this, 16), Theme.dp(this, 1)));
+        card.addView(Theme.text(this, "التطبيق قفل في المرة اللي فاتت", 15, Theme.TEXT, true));
+        card.addView(Dialogs.note(this, "انسخ التقرير وأرسله عشان نصلّح الخطأ."));
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.addView(Dialogs.button(this, "نسخ التقرير", true, () -> {
+            ClipboardManager cm = getSystemService(ClipboardManager.class);
+            if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("crash", report));
+            Dialogs.toast(this, "تم النسخ");
+        }));
+        View gap = new View(this);
+        row.addView(gap, new LinearLayout.LayoutParams(Theme.dp(this, 10), 1));
+        row.addView(Dialogs.button(this, "إخفاء", false, () -> {
+            //noinspection ResultOfMethodCallIgnored
+            f.delete();
+            root.removeView(card);
+        }));
+        card.addView(row);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = Theme.dp(this, 16);
+        root.addView(card, lp);
+    }
+}
