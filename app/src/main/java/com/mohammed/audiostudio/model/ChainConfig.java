@@ -6,6 +6,7 @@ import org.json.JSONObject;
 public final class ChainConfig {
     public boolean denoise = true;
     public float denoiseStrength = 0.9f;
+    public boolean denoiseUsePrint = false;
     public boolean dereverb = false;
     public float dereverbStrength = 0.5f;
     public boolean silence = true;
@@ -28,7 +29,7 @@ public final class ChainConfig {
     public String toJson() {
         try {
             JSONObject o = new JSONObject();
-            o.put("denoise", denoise); o.put("denoiseStrength", denoiseStrength);
+            o.put("denoise", denoise); o.put("denoiseStrength", denoiseStrength); o.put("denoiseUsePrint", denoiseUsePrint);
             o.put("dereverb", dereverb); o.put("dereverbStrength", dereverbStrength);
             o.put("silence", silence); o.put("silenceMin", silenceMin); o.put("silenceKeep", silenceKeep);
             o.put("deess", deess); o.put("deessStrength", deessStrength);
@@ -48,6 +49,7 @@ public final class ChainConfig {
             JSONObject o = new JSONObject(s);
             c.denoise = o.optBoolean("denoise", c.denoise);
             c.denoiseStrength = (float) o.optDouble("denoiseStrength", c.denoiseStrength);
+            c.denoiseUsePrint = o.optBoolean("denoiseUsePrint", false);
             c.dereverb = o.optBoolean("dereverb", c.dereverb);
             c.dereverbStrength = (float) o.optDouble("dereverbStrength", c.dereverbStrength);
             c.silence = o.optBoolean("silence", c.silence);

@@ -42,7 +42,7 @@ public final class TimelineView extends View {
         void onMarkerTap(com.mohammed.audiostudio.model.Marker m);
     }
 
-    private enum Mode { NONE, PAN, MOVE, TRIM_L, TRIM_R, SELECT, SEL_A, SEL_B, SCRUB, ZOOM }
+    private enum Mode { NONE, PAN, MOVE, TRIM_L, TRIM_R, SELECT, SEL_A, SEL_B, SCRUB, ZOOM, SELECT_START }
 
     private final Host host;
     private final int sr = Project.SAMPLE_RATE;
@@ -66,6 +66,8 @@ public final class TimelineView extends View {
     public int selectedTrack = 0;
     public String selectedClipId;
     public long selA = -1, selB = -1;
+    /** When on, dragging in a lane selects a time range instead of scrolling. */
+    public boolean selectMode;
 
     // Gesture state
     private Mode mode = Mode.NONE;
@@ -579,6 +581,7 @@ public final class TimelineView extends View {
             if (Math.abs(x - xOf(selA)) < edgeZone) pending = Mode.SEL_A;
             else if (Math.abs(x - xOf(selB)) < edgeZone) pending = Mode.SEL_B;
         }
+        if (selectMode && pending == Mode.PAN) pending = Mode.SELECT_START;
         if (p.tracks.isEmpty()) pending = Mode.PAN;
     }
 
@@ -587,6 +590,17 @@ public final class TimelineView extends View {
             if (Math.hypot(x - downX, y - downY) < touchSlop) return;
             mode = pending;
             if (mode == Mode.MOVE || mode == Mode.TRIM_L || mode == Mode.TRIM_R) startDrag();
+            if (mode == Mode.SELECT_START) {
+                int ti = trackAt(downY);
+                if (ti < 0) { mode = Mode.PAN; }
+                else {
+                    selectedTrack = ti;
+                    selectedClipId = null;
+                    selA = selB = snap(sampleAt(downX), null);
+                    mode = Mode.SELECT;
+                    performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+                }
+            }
         }
         float dx = x - lastX, dy = y - lastY;
         lastX = x; lastY = y;

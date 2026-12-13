@@ -147,4 +147,22 @@ public class DspTest {
         assertEquals(20000, best);
         assertEquals(1f, y[best], 0.05f);
     }
+
+    @Test public void noisePrintRemovesSteadyNoiseKeepsTone() {
+        java.util.Random r = new java.util.Random(7);
+        float[] noise = new float[SR * 3];
+        for (int i = 0; i < noise.length; i++) noise[i] = (float) (r.nextGaussian() * 0.01);
+        NoiseReduce.Profile p = NoiseReduce.learn(java.util.Arrays.copyOf(noise, SR), false);
+        assertEquals(-40f, p.levelDb(), 1.5f);
+        float[] x = noise.clone();
+        float[] tone = sine(440, 0.3f, SR * 3);
+        for (int i = SR * 2; i < SR * 3; i++) x[i] += tone[i];
+        float[] y = BlockFx.runArray(new NoiseReduce(p, 15, 6, SR), x, Progress.NONE);
+        double nIn = Dsp.rms(java.util.Arrays.copyOfRange(x, SR / 2, SR * 3 / 2));
+        double nOut = Dsp.rms(java.util.Arrays.copyOfRange(y, SR / 2, SR * 3 / 2));
+        assertTrue(Dsp.gainToDb(nOut / nIn) < -10f);
+        double tIn = Dsp.rms(java.util.Arrays.copyOfRange(x, SR * 2 + SR / 4, SR * 3 - SR / 4));
+        double tOut = Dsp.rms(java.util.Arrays.copyOfRange(y, SR * 2 + SR / 4, SR * 3 - SR / 4));
+        assertEquals(tIn, tOut, tIn * 0.1);
+    }
 }
