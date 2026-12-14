@@ -166,6 +166,35 @@ public class DspTest {
         assertEquals(tIn, tOut, tIn * 0.1);
     }
 
+    /** The low harmonics (the "body" of a voice) must come through the noise print untouched. */
+    @Test public void noisePrintKeepsVoiceBody() {
+        java.util.Random r = new java.util.Random(3);
+        int n = SR * 3;
+        float[] x = new float[n];
+        for (int i = 0; i < n; i++) x[i] = (float) (r.nextGaussian() * 0.02);
+        NoiseReduce.Profile p = NoiseReduce.learn(java.util.Arrays.copyOf(x, SR), false);
+        float[] voice = new float[n];
+        for (int h = 1; h <= 25; h++)
+            for (int i = SR + SR / 2; i < n; i++)
+                voice[i] += (float) (0.12 / h * Math.sin(2 * Math.PI * 120 * h * i / SR + h));
+        for (int i = 0; i < n; i++) x[i] += voice[i];
+        float[] y = BlockFx.runArray(new NoiseReduce(p, 24, 6, SR), x, Progress.NONE);
+        for (int h = 1; h <= 3; h++) {
+            double in = amp(voice, 120 * h, SR * 2, SR), out = amp(y, 120 * h, SR * 2, SR);
+            assertEquals(1.0, out / in, 0.1);
+        }
+    }
+
+    private static double amp(float[] x, double hz, int from, int len) {
+        double c = 0, s = 0;
+        for (int i = from; i < from + len; i++) {
+            double a = 2 * Math.PI * hz * i / SR;
+            c += x[i] * Math.cos(a);
+            s += x[i] * Math.sin(a);
+        }
+        return 2 * Math.hypot(c, s) / len;
+    }
+
     @Test public void echoAndReverbStayStable() {
         float[] x = new float[SR * 4];
         for (int i = 0; i < SR / 2; i++) x[i] = (float) (0.5 * Math.sin(2 * Math.PI * 300 * i / SR));

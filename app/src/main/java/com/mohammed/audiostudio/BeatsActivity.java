@@ -203,10 +203,7 @@ public final class BeatsActivity extends Activity {
             refreshBeats();
             return;
         }
-        int n = (int) Math.min(b.length, 30L * Project.SAMPLE_RATE);
-        float[] buf = new float[n];
-        beats.sources().read(b.id, 0, buf, 0, n);
-        preview.play(buf);
+        preview.playLoop(beats.sources(), b.id, b.length);
         playingBeat = b.id;
         refreshBeats();
     }

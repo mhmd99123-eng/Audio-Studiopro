@@ -1958,9 +1958,9 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         TextView step2 = Theme.text(this, "٢) القوة", 15, Theme.TEXT, true);
         step2.setPadding(0, Theme.dp(this, 14), 0, 0);
         box.addView(step2);
-        Dialogs.Slider amount = new Dialogs.Slider(this, "مقدار الإزالة", 3, 30, 27, 15, v -> Math.round(v) + " dB");
+        Dialogs.Slider amount = new Dialogs.Slider(this, "مقدار الإزالة", 3, 30, 27, 18, v -> Math.round(v) + " dB");
         box.addView(amount.view);
-        box.addView(Dialogs.note(this, "15 مناسب لأغلب الحالات. لو بقى شي من الضجة ارفعه، ولو حسيت الكلام تأثر نزّله."));
+        box.addView(Dialogs.note(this, "18 مناسب لأغلب الحالات. وقت الكلام يخفف الإزالة تلقائيًا عشان ما تتأثر نبرة صوتك. لو بقى شي من الضجة بين الكلام ارفعه."));
 
         Supplier<NoiseReduce.Profile> learn = () -> {
             if (picker.start() < 0 || picker.end() - picker.start() < SR / 4) return null;

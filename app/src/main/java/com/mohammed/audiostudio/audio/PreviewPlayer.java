@@ -7,9 +7,67 @@ import android.media.AudioTrack;
 import com.mohammed.audiostudio.dsp.Dsp;
 import com.mohammed.audiostudio.model.Project;
 
-/** Plays a short buffer (effect previews). */
+/** Plays a short buffer (effect previews) or a beat on endless loop (beat library). */
 public final class PreviewPlayer {
     private AudioTrack track;
+    private Thread loopThread;
+    private volatile boolean looping;
+
+    /**
+     * Plays the source over and over until stop(). Beats are prepared as seamless loops, so the
+     * end runs straight into the start. Streams in small pieces, so long beats use no memory.
+     */
+    public synchronized void playLoop(Sources src, String id, long length) {
+        stop();
+        if (src == null || length <= 0) return;
+        final AudioTrack t;
+        try {
+            int min = AudioTrack.getMinBufferSize(Project.SAMPLE_RATE, AudioFormat.CHANNEL_OUT_MONO,
+                    AudioFormat.ENCODING_PCM_FLOAT);
+            t = new AudioTrack.Builder()
+                    .setAudioAttributes(new AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
+                    .setAudioFormat(new AudioFormat.Builder()
+                            .setSampleRate(Project.SAMPLE_RATE)
+                            .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
+                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
+                    .setBufferSizeInBytes(Math.max(min, 1) * 4)
+                    .setTransferMode(AudioTrack.MODE_STREAM)
+                    .build();
+        } catch (RuntimeException e) {
+            return;
+        }
+        track = t;
+        looping = true;
+        loopThread = new Thread(() -> {
+            float[] buf = new float[4096];
+            long pos = 0;
+            try {
+                t.play();
+                while (looping) {
+                    int got = 0;
+                    while (got < buf.length) {
+                        int n = (int) Math.min(buf.length - got, length - pos);
+                        src.read(id, pos, buf, got, n);
+                        got += n;
+                        pos += n;
+                        if (pos >= length) pos = 0;
+                    }
+                    for (int i = 0; i < buf.length; i++) buf[i] = Dsp.softClip(buf[i]);
+                    int off = 0;
+                    while (looping && off < buf.length) {
+                        int w = t.write(buf, off, buf.length - off, AudioTrack.WRITE_NON_BLOCKING);
+                        if (w < 0) { looping = false; break; }
+                        off += w;
+                        if (off < buf.length) Thread.sleep(10);
+                    }
+                }
+            } catch (InterruptedException | RuntimeException ignored) {
+            }
+        }, "beat-preview");
+        loopThread.start();
+    }
 
     public synchronized void play(float[] samples) {
         stop();
@@ -36,11 +94,17 @@ public final class PreviewPlayer {
     }
 
     public synchronized boolean isPlaying() {
+        if (loopThread != null) return looping;
         return track != null && track.getPlayState() == AudioTrack.PLAYSTATE_PLAYING
                 && track.getPlaybackHeadPosition() < track.getBufferSizeInFrames();
     }
 
     public synchronized void stop() {
+        looping = false;
+        if (loopThread != null) {
+            try { loopThread.join(500); } catch (InterruptedException ignored) { }
+            loopThread = null;
+        }
         if (track != null) {
             try { track.stop(); } catch (RuntimeException ignored) { }
             track.release();
