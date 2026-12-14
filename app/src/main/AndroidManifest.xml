@@ -20,6 +20,22 @@
     <action android:name="android.intent.action.MAIN"/>
     <category android:name="android.intent.category.LAUNCHER"/>
    </intent-filter>
+   <!-- Share menu: one or more audio or video files -->
+   <intent-filter>
+    <action android:name="android.intent.action.SEND"/>
+    <action android:name="android.intent.action.SEND_MULTIPLE"/>
+    <category android:name="android.intent.category.DEFAULT"/>
+    <data android:mimeType="audio/*"/>
+    <data android:mimeType="video/*"/>
+   </intent-filter>
+   <!-- "Open with" -->
+   <intent-filter>
+    <action android:name="android.intent.action.VIEW"/>
+    <category android:name="android.intent.category.DEFAULT"/>
+    <data android:scheme="content"/>
+    <data android:mimeType="audio/*"/>
+    <data android:mimeType="video/*"/>
+   </intent-filter>
   </activity>
   <activity android:name=".BeatsActivity" android:exported="false" android:screenOrientation="portrait"/>
   <activity android:name=".EditorActivity" android:exported="false" android:launchMode="singleTop"

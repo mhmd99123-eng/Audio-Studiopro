@@ -927,8 +927,28 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         afterEdit(true);
     }
 
+    /**
+     * In a video project, anything that makes the sound shorter or longer moves it away from the
+     * picture. Ask first, and offer muting (which keeps the timing) where it makes sense.
+     */
+    private void videoGuard(String what, Runnable mute, Runnable go) {
+        if (!project.isVideo()) { go.run(); return; }
+        TextView t = Theme.text(this, what + " يغيّر طول الصوت، فالكلام ما عاد يطابق حركة الفيديو بعد هالمكان."
+                + (mute != null ? "\n\nلو تبي تشيل الجزء وتبقى المطابقة، اختر «كتم الجزء»." : ""), 15, Theme.TEXT2, false);
+        t.setLineSpacing(0, 1.25f);
+        final android.app.Dialog[] d = new android.app.Dialog[1];
+        d[0] = Dialogs.panel(this, "🎬 انتبه: هذا مشروع فيديو", t,
+                mute != null ? "كتم الجزء" : "إلغاء", mute,
+                "كمّل عادي", () -> { d[0].dismiss(); go.run(); });
+    }
+
     private void rippleDelete() {
         if (!timeline.hasRange()) { Dialogs.toast(this, "حدد جزء أول: اضغط مطوّلًا على المسار واسحب"); return; }
+        videoGuard("«حذف وسحب»", this::silenceRange, this::rippleDeleteNow);
+    }
+
+    private void rippleDeleteNow() {
+        if (!timeline.hasRange()) return;
         history.save(project);
         long a = timeline.selA, b = timeline.selB;
         Edits.rippleDelete(project, a, b);
@@ -1030,7 +1050,7 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         items.add(new Dialogs.Item(Icons.GATE, Theme.AMBER, "إزالة الضوضاء بعينة", "تحدد مكان الضوضاء (مكيف، مروحة) وتنشال من التسجيل كله", this::noisePrintDialog));
         items.add(new Dialogs.Item(Icons.WAND, Theme.ACCENT, "إزالة الضوضاء بالذكاء الاصطناعي", "تلقائي، للضجة المتغيرة (شارع، ناس)", this::denoiseDialog));
         items.add(new Dialogs.Item(Icons.VOICE, Theme.ACCENT2, "إزالة صدى الغرفة", "يخفف الرنّة والصدى (للصدى الخفيف والمتوسط)", this::dereverbDialog));
-        items.add(new Dialogs.Item(Icons.SILENCE, Theme.AMBER, "إزالة الصمت", "يقصّر الفراغات الطويلة بين الكلام", this::silenceDialog));
+        items.add(new Dialogs.Item(Icons.SILENCE, Theme.AMBER, "إزالة الصمت", "يقصّر الفراغات الطويلة بين الكلام", () -> videoGuard("«إزالة الصمت»", null, this::silenceDialog)));
         items.add(new Dialogs.Item(Icons.FADE, Theme.ACCENT2, "مزيل الصفير (De-esser)", "يخفف حدّة السين والشين والصاد", this::deEsserDialog));
         items.add(new Dialogs.Item(Icons.GATE, Theme.GREEN, "بوابة الضوضاء", "تكتم الضجة الخفيفة بين الكلام", this::gateDialog));
         items.add(Dialogs.Item.header("تحسين الصوت"));
@@ -1041,7 +1061,7 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         items.add(Dialogs.Item.header("تغيير الصوت"));
         items.add(new Dialogs.Item(Icons.VOICE, Theme.ACCENT, "مغيّر الهوية", "صوت طبيعي بس ما يتعرّف عليك", this::voiceDialog));
         items.add(new Dialogs.Item(Icons.VOICE, Theme.GREEN, "صدى وريفيرب", "صدى، غرفة، قاعة", this::spaceDialog));
-        items.add(new Dialogs.Item(Icons.FORWARD, Theme.ACCENT2, "التسريع والتبطيء", "أسرع أو أبطأ بنفس طبقة الصوت", this::tempoDialog));
+        items.add(new Dialogs.Item(Icons.FORWARD, Theme.ACCENT2, "التسريع والتبطيء", "أسرع أو أبطأ بنفس طبقة الصوت", () -> videoGuard("«التسريع والتبطيء»", null, this::tempoDialog)));
         if (timeline.hasRange())
             items.add(new Dialogs.Item(Icons.SILENCE, Theme.TEXT2, "كتم الجزء المحدد", "يحوّل الجزء المحدد لصمت", this::silenceRange));
         items.add(Dialogs.Item.header("للموسيقيين"));
@@ -2078,7 +2098,8 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         d[0] = Dialogs.panel(this, "سلسلة القناة", box, "طبّق الحين", () -> {
             read.run();
             if (cfg.steps() == 0) { Dialogs.toast(this, "شغّل أداة وحدة على الأقل"); return; }
-            runChain(g, cfg);
+            if (cfg.silence) videoGuard("«إزالة الصمت» في السلسلة", null, () -> runChain(g, cfg));
+            else runChain(g, cfg);
         }, "حفظ بس", () -> { read.run(); d[0].dismiss(); Dialogs.toast(this, "انحفظت السلسلة"); });
     }
 
@@ -2319,20 +2340,29 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         if (project.duration() == 0) { Dialogs.toast(this, "ما فيه صوت للتصدير"); return; }
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
+        final boolean hasVideo = project.isVideo() && store.videoFile(project.id).exists();
+        final boolean[] asVideo = {hasVideo};
         final boolean[] wav = {prefs.exportWav()};
-        box.addView(Dialogs.note(this, "الصيغة"));
+        if (hasVideo) {
+            box.addView(Dialogs.note(this, "وش تبي تحفظ؟"));
+            box.addView(Dialogs.chips(this, new String[]{"🎬 الفيديو بالصوت الجديد", "الصوت بس"}, 0, i -> asVideo[0] = i == 0));
+        }
+        box.addView(Dialogs.note(this, hasVideo ? "صيغة الصوت (لو اخترت «الصوت بس»)" : "الصيغة"));
         box.addView(Dialogs.chips(this, new String[]{"M4A (لليوتيوب والجوال)", "WAV (جودة كاملة)"}, wav[0] ? 1 : 0, i -> wav[0] = i == 1));
         final boolean[] range = {false};
-        if (timeline.hasRange()) {
+        if (timeline.hasRange() && !hasVideo) {
             box.addView(Dialogs.note(this, "الجزء"));
             box.addView(Dialogs.chips(this, new String[]{"المشروع كامل", "الجزء المحدد فقط"}, 0, i -> range[0] = i == 1));
         }
         Switch loud = styledSwitch("توحيد الصوت لليوتيوب (‎−14 LUFS)", prefs.exportLoud());
         box.addView(loud);
-        box.addView(Dialogs.note(this, "يخلي مستوى صوتك مثل فيديوهات يوتيوب، بدون تشويه. الملف ينحفظ في مجلد Music/AudioStudio."));
+        box.addView(Dialogs.note(this, hasVideo
+                ? "يخلي مستوى صوتك مثل فيديوهات يوتيوب، بدون تشويه. الفيديو ينحفظ في الاستديو (Movies/AudioStudio) بنفس جودة الصورة، والصوت في Music/AudioStudio."
+                : "يخلي مستوى صوتك مثل فيديوهات يوتيوب، بدون تشويه. الملف ينحفظ في مجلد Music/AudioStudio."));
         Dialogs.panel(this, "تصدير", box, "تصدير", () -> {
             prefs.exportWav(wav[0]);
             prefs.exportLoud(loud.isChecked());
+            if (asVideo[0]) { runExport(0, project.videoLength, null, loud.isChecked() ? -14f : Float.NaN); return; }
             long from = range[0] ? timeline.selA : 0;
             long to = range[0] ? timeline.selB : project.duration();
             runExport(from, to, wav[0] ? Exporter.Format.WAV : Exporter.Format.M4A, loud.isChecked() ? -14f : Float.NaN);
@@ -2349,10 +2379,13 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
             Exporter.Result r = null;
             String err = null;
             try {
-                r = Exporter.export(this, snapshot, sources, from, to, project.name, fmt, lufs, f -> {
+                Progress pr = f -> {
                     card.update(f);
                     return !cancelled.get();
-                });
+                };
+                r = fmt == null
+                        ? Exporter.exportVideo(this, snapshot, sources, store.videoFile(project.id), project.videoLength, project.name, lufs, pr)
+                        : Exporter.export(this, snapshot, sources, from, to, project.name, fmt, lufs, pr);
             } catch (Progress.Cancelled e) {
                 err = null;
             } catch (Throwable e) {
@@ -2365,7 +2398,7 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
                 getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                 if (fe != null) { Dialogs.message(this, "ما زبط التصدير", fe); return; }
                 if (fr == null) return;
-                String msg = "انحفظ في Music/AudioStudio باسم:\n" + fr.name;
+                String msg = (fmt == null ? "انحفظ في الاستديو (Movies/AudioStudio) باسم:\n" : "انحفظ في Music/AudioStudio باسم:\n") + fr.name;
                 if (!Float.isNaN(lufs) && fr.loudnessBefore > -69f)
                     msg += String.format(java.util.Locale.US, "\n\nمستوى الصوت: %.1f ← %.1f LUFS", fr.loudnessBefore, fr.loudnessAfter);
                 TextView t = Theme.text(this, msg, 14.5f, Theme.TEXT2, false);
@@ -2377,7 +2410,7 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
 
     private void share(Exporter.Result r) {
         Intent s = new Intent(Intent.ACTION_SEND);
-        s.setType(r.name.endsWith(".wav") ? "audio/x-wav" : "audio/mp4");
+        s.setType(r.name.endsWith(".wav") ? "audio/x-wav" : r.name.endsWith(".mp4") ? "video/mp4" : "audio/mp4");
         s.putExtra(Intent.EXTRA_STREAM, r.uri);
         s.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         try { startActivity(Intent.createChooser(s, "مشاركة")); } catch (RuntimeException ignored) { }

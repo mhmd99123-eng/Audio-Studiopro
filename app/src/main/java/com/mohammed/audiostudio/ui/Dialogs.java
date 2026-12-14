@@ -139,8 +139,13 @@ public final class Dialogs {
             this.a = a; this.d = d; this.bar = bar; this.pct = pct;
         }
 
+        private volatile int shown = -1;
+
         public void update(float f) {
-            final int v = Math.round(Math.max(0, Math.min(1, f)) * 1000);
+            // Only touch the screen when the percent changes (work loops call this very often).
+            final int v = Math.round(Math.max(0, Math.min(1, f)) * 1000) / 10 * 10;
+            if (v == shown) return;
+            shown = v;
             a.runOnUiThread(() -> {
                 bar.setProgress(v);
                 pct.setText(String.format(Locale.US, "%d%%", v / 10));

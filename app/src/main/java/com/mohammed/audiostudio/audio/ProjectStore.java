@@ -31,6 +31,9 @@ public final class ProjectStore {
 
     public File sourcesDir(String id) { return new File(dir(id), "sources"); }
 
+    /** The picture of a project made from a video (video only, no sound). */
+    public File videoFile(String id) { return new File(dir(id), "video.mp4"); }
+
     public List<Project> list() {
         List<Project> out = new ArrayList<>();
         File[] dirs = root.listFiles();
@@ -80,6 +83,7 @@ public final class ProjectStore {
         to.mkdirs();
         File[] files = from.listFiles();
         if (files != null) for (File f : files) copy(f, new File(to, f.getName()));
+        if (videoFile(id).exists()) copy(videoFile(id), videoFile(nid));
         JSONObject o = src.toJson();
         o.put("id", nid);
         o.put("name", newName);

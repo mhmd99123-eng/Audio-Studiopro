@@ -73,6 +73,9 @@ public final class MainActivity extends Activity {
         View gap = new View(this);
         root.addView(gap, new LinearLayout.LayoutParams(1, Theme.dp(this, 10)));
         root.addView(beatButton());
+        View gap2 = new View(this);
+        root.addView(gap2, new LinearLayout.LayoutParams(1, Theme.dp(this, 10)));
+        root.addView(mediaButton());
 
 
         TextView sec = Theme.text(this, "مشاريعك", 16, Theme.TEXT2, true);
@@ -83,6 +86,55 @@ public final class MainActivity extends Activity {
         list.setOrientation(LinearLayout.VERTICAL);
         root.addView(list);
         setContentView(scroll);
+        if (b == null) handleShare(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        handleShare(intent);
+    }
+
+    /** Files shared to the app (share menu or "open with") become a new project right away. */
+    private void handleShare(Intent in) {
+        List<Uri> uris = MediaOpen.urisFromShare(in);
+        if (uris.isEmpty()) return;
+        setIntent(new Intent(this, MainActivity.class));
+        MediaOpen.createProject(this, store, uris, this::open);
+    }
+
+    @Override
+    protected void onActivityResult(int req, int res, Intent data) {
+        super.onActivityResult(req, res, data);
+        if (res != RESULT_OK || (req != MediaOpen.REQ_GALLERY && req != MediaOpen.REQ_FILES)) return;
+        MediaOpen.createProject(this, store, MediaOpen.urisFromResult(data), this::open);
+    }
+
+    private View mediaButton() {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.HORIZONTAL);
+        card.setGravity(Gravity.CENTER_VERTICAL);
+        int p = Theme.dp(this, 16);
+        card.setPadding(p, p, p, p);
+        GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TR_BL, new int[]{0xFFF0A23B, 0xFFC2410C});
+        g.setCornerRadius(Theme.dpf(this, 22));
+        card.setBackground(g);
+        IconButton ic = new IconButton(this, Icons.IMPORT, null).color(Color.WHITE).background(0x33FFFFFF).scale(0.5f);
+        ic.setClickable(false);
+        card.addView(ic, new LinearLayout.LayoutParams(Theme.dp(this, 52), Theme.dp(this, 52)));
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        texts.setPadding(Theme.dp(this, 14), 0, 0, 0);
+        texts.addView(Theme.text(this, "تعديل صوت أو فيديو", 19, Color.WHITE, true));
+        texts.addView(Theme.text(this, "من الاستديو أو الملفات، والفيديو يرجع بالصوت الجديد", 13, 0xCCFFFFFF, false));
+        card.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        card.setOnClickListener(v -> {
+            List<Dialogs.Item> items = new ArrayList<>();
+            items.add(new Dialogs.Item(Icons.PLAY, Theme.AMBER, "من الاستديو", "اختر فيديو، وناخذ صوته للتعديل", () -> MediaOpen.pickFromGallery(this)));
+            items.add(new Dialogs.Item(Icons.IMPORT, Theme.ACCENT2, "من الملفات", "صوت أو فيديو، ملف أو أكثر", () -> MediaOpen.pickFromFiles(this)));
+            Dialogs.sheet(this, "تعديل صوت أو فيديو", items);
+        });
+        return card;
     }
 
     @Override
@@ -201,7 +253,7 @@ public final class MainActivity extends Activity {
             texts.setOrientation(LinearLayout.VERTICAL);
             texts.setPadding(Theme.dp(this, 12), 0, 0, 0);
             texts.addView(Theme.text(this, p.name, 16, Theme.TEXT, true));
-            String meta = Theme.duration(p.duration(), p.sampleRate) + "  •  " + p.tracks.size() + " مسار  •  " + df.format(new Date(p.modified));
+            String meta = (p.isVideo() ? "🎬 فيديو  •  " : "") + Theme.duration(p.duration(), p.sampleRate) + "  •  " + p.tracks.size() + " مسار  •  " + df.format(new Date(p.modified));
             texts.addView(Theme.text(this, meta, 12.5f, Theme.TEXT2, false));
             card.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
             IconButton more = new IconButton(this, Icons.MORE, null).color(Theme.TEXT2).scale(0.45f);

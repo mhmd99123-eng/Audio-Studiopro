@@ -83,52 +83,59 @@ public final class Importer {
                 boolean inDone = false, outDone = false;
                 float[] mono = new float[0];
                 while (!outDone) {
-                    if (!inDone) {
-                        int ii = codec.dequeueInputBuffer(10_000);
-                        if (ii >= 0) {
-                            ByteBuffer ib = codec.getInputBuffer(ii);
-                            int size = ib == null ? -1 : ex.readSampleData(ib, 0);
-                            if (size < 0) {
-                                codec.queueInputBuffer(ii, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM);
-                                inDone = true;
-                            } else {
-                                long t = ex.getSampleTime();
-                                codec.queueInputBuffer(ii, 0, size, Math.max(0, t), 0);
-                                ex.advance();
-                                if (durUs > 0 && !progress.update(0.7f * Math.min(1f, (float) t / durUs)))
-                                    throw new Progress.Cancelled();
-                            }
+                    boolean busy = false;
+                    // Feed all free input buffers and take all ready output without waiting
+                    // while there is work (waiting 10 ms per packet made import slow).
+                    while (!inDone) {
+                        int ii = codec.dequeueInputBuffer(0);
+                        if (ii < 0) break;
+                        busy = true;
+                        ByteBuffer ib = codec.getInputBuffer(ii);
+                        int size = ib == null ? -1 : ex.readSampleData(ib, 0);
+                        if (size < 0) {
+                            codec.queueInputBuffer(ii, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM);
+                            inDone = true;
+                        } else {
+                            long t = ex.getSampleTime();
+                            codec.queueInputBuffer(ii, 0, size, Math.max(0, t), 0);
+                            ex.advance();
+                            if (durUs > 0 && !progress.update(0.7f * Math.min(1f, (float) t / durUs)))
+                                throw new Progress.Cancelled();
                         }
                     }
-                    int oi = codec.dequeueOutputBuffer(info, 10_000);
-                    if (oi == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
-                        MediaFormat of = codec.getOutputFormat();
-                        if (of.containsKey(MediaFormat.KEY_SAMPLE_RATE)) rate = of.getInteger(MediaFormat.KEY_SAMPLE_RATE);
-                        if (of.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) channels = of.getInteger(MediaFormat.KEY_CHANNEL_COUNT);
-                        if (of.containsKey(MediaFormat.KEY_PCM_ENCODING)) pcm = of.getInteger(MediaFormat.KEY_PCM_ENCODING);
-                    } else if (oi >= 0) {
-                        ByteBuffer ob = codec.getOutputBuffer(oi);
-                        if (ob != null && info.size > 0) {
-                            ob.position(info.offset);
-                            ob.limit(info.offset + info.size);
-                            ByteBuffer le = ob.slice().order(ByteOrder.LITTLE_ENDIAN);
-                            int bytesPer = pcm == 4 ? 4 : (pcm == 3 ? 1 : 2); // FLOAT=4, 8BIT=3, 16BIT=2
-                            int frames = info.size / (bytesPer * Math.max(1, channels));
-                            if (mono.length < frames) mono = new float[frames];
-                            for (int f = 0; f < frames; f++) {
-                                float s = 0f;
-                                for (int c = 0; c < channels; c++) {
-                                    int off = (f * channels + c) * bytesPer;
-                                    if (bytesPer == 4) s += le.getFloat(off);
-                                    else if (bytesPer == 2) s += le.getShort(off) / 32768f;
-                                    else s += ((le.get(off) & 0xFF) - 128) / 128f;
+                    while (true) {
+                        int oi = codec.dequeueOutputBuffer(info, busy ? 0 : 5_000);
+                        if (oi == MediaCodec.INFO_TRY_AGAIN_LATER) break;
+                        busy = true;
+                        if (oi == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                            MediaFormat of = codec.getOutputFormat();
+                            if (of.containsKey(MediaFormat.KEY_SAMPLE_RATE)) rate = of.getInteger(MediaFormat.KEY_SAMPLE_RATE);
+                            if (of.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) channels = of.getInteger(MediaFormat.KEY_CHANNEL_COUNT);
+                            if (of.containsKey(MediaFormat.KEY_PCM_ENCODING)) pcm = of.getInteger(MediaFormat.KEY_PCM_ENCODING);
+                        } else if (oi >= 0) {
+                            ByteBuffer ob = codec.getOutputBuffer(oi);
+                            if (ob != null && info.size > 0) {
+                                ob.position(info.offset);
+                                ob.limit(info.offset + info.size);
+                                ByteBuffer le = ob.slice().order(ByteOrder.LITTLE_ENDIAN);
+                                int bytesPer = pcm == 4 ? 4 : (pcm == 3 ? 1 : 2); // FLOAT=4, 8BIT=3, 16BIT=2
+                                int frames = info.size / (bytesPer * Math.max(1, channels));
+                                if (mono.length < frames) mono = new float[frames];
+                                for (int f = 0; f < frames; f++) {
+                                    float sm = 0f;
+                                    for (int c = 0; c < channels; c++) {
+                                        int off = (f * channels + c) * bytesPer;
+                                        if (bytesPer == 4) sm += le.getFloat(off);
+                                        else if (bytesPer == 2) sm += le.getShort(off) / 32768f;
+                                        else sm += ((le.get(off) & 0xFF) - 128) / 128f;
+                                    }
+                                    mono[f] = sm / Math.max(1, channels);
                                 }
-                                mono[f] = s / Math.max(1, channels);
+                                w.write(mono, 0, frames);
                             }
-                            w.write(mono, 0, frames);
+                            codec.releaseOutputBuffer(oi, false);
+                            if ((info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) { outDone = true; break; }
                         }
-                        codec.releaseOutputBuffer(oi, false);
-                        if ((info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) outDone = true;
                     }
                 }
             }

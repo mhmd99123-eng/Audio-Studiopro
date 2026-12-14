@@ -28,6 +28,11 @@ public final class Project {
     public float denoiseStrength = 0.9f;
     /** Learned noise print (dB per frequency bin), or null. */
     public float[] noiseProfile;
+    /** When the project came from a video: its length in samples (0 = not a video) and its name. */
+    public long videoLength;
+    public String videoName;
+
+    public boolean isVideo() { return videoLength > 0; }
 
     public static Project create(String name) {
         Project p = new Project();
@@ -153,6 +158,10 @@ public final class Project {
             for (float nv : noiseProfile) np.put(Math.round(nv * 100) / 100.0);
             o.put("noiseProfile", np);
         }
+        if (videoLength > 0) {
+            o.put("videoLength", videoLength);
+            o.put("videoName", videoName == null ? "" : videoName);
+        }
         return o;
     }
 
@@ -180,6 +189,8 @@ public final class Project {
             p.noiseProfile = new float[np.length()];
             for (int i = 0; i < np.length(); i++) p.noiseProfile[i] = (float) np.optDouble(i, -120);
         }
+        p.videoLength = o.optLong("videoLength", 0);
+        p.videoName = o.optString("videoName", null);
         if (p.tracks.isEmpty()) p.addTrack("مسار 1");
         return p;
     }

@@ -56,6 +56,32 @@ public final class Exporter {
      */
     public static Result export(Context ctx, List<Track> tracks, Sources sources, long from, long to,
                                 String baseName, Format format, float targetLufs, Progress progress) throws IOException {
+        return render(ctx, tracks, sources, from, to, baseName, targetLufs, progress, (source, name, p) ->
+                format == Format.WAV ? new Out(writeWav(ctx, source, name, p), name + ".wav")
+                        : new Out(writeM4a(ctx, source, name, p), name + ".m4a"));
+    }
+
+    /**
+     * Export a video project: the original picture (copied untouched) with the new sound,
+     * saved to Movies/AudioStudio so it shows in the gallery. The sound runs exactly as long as
+     * the picture: what is past the end is left out, a shorter sound ends in silence.
+     */
+    public static Result exportVideo(Context ctx, List<Track> tracks, Sources sources, File picture, long videoLength,
+                                     String baseName, float targetLufs, Progress progress) throws IOException {
+        if (!picture.exists()) throw new IOException("ملف الفيديو الأصلي مو موجود في المشروع");
+        return render(ctx, tracks, sources, 0, videoLength, baseName, targetLufs, progress, (source, name, p) ->
+                new Out(writeVideo(ctx, source, picture, name, p), name + ".mp4"));
+    }
+
+    private static final class Out {
+        final Uri uri; final String name;
+        Out(Uri uri, String name) { this.uri = uri; this.name = name; }
+    }
+
+    private interface Writer { Out write(File source, String name, Progress p) throws IOException; }
+
+    private static Result render(Context ctx, List<Track> tracks, Sources sources, long from, long to,
+                                 String baseName, float targetLufs, Progress progress, Writer writer) throws IOException {
         if (to <= from) throw new IOException("ما فيه صوت للتصدير");
         // The metronome is for you, not for the listeners.
         List<Track> kept = new java.util.ArrayList<>();
@@ -95,11 +121,9 @@ public final class Exporter {
             String name = baseName.replaceAll("[\\\\/:*?\"<>|]", " ").trim();
             if (name.isEmpty()) name = "تسجيل";
             name = name + " " + new java.text.SimpleDateFormat("yyyy-MM-dd HH.mm", java.util.Locale.US).format(new java.util.Date());
-            Uri uri = format == Format.WAV
-                    ? writeWav(ctx, source, name, f -> progress.update(0.7f + 0.3f * f))
-                    : writeM4a(ctx, source, name, f -> progress.update(0.7f + 0.3f * f));
+            Out o = writer.write(source, name, f -> progress.update(0.7f + 0.3f * f));
             progress.update(1f);
-            return new Result(uri, name + (format == Format.WAV ? ".wav" : ".m4a"), before, after);
+            return new Result(o.uri, o.name, before, after);
         } finally {
             //noinspection ResultOfMethodCallIgnored
             mix.delete();
@@ -173,13 +197,16 @@ public final class Exporter {
     }
 
     private static Uri insert(Context ctx, String displayName, String mime) throws IOException {
+        boolean video = mime.startsWith("video/");
         ContentValues v = new ContentValues();
         v.put(MediaStore.MediaColumns.DISPLAY_NAME, displayName);
         v.put(MediaStore.MediaColumns.MIME_TYPE, mime);
-        v.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_MUSIC + "/AudioStudio");
+        v.put(MediaStore.MediaColumns.RELATIVE_PATH, (video ? Environment.DIRECTORY_MOVIES : Environment.DIRECTORY_MUSIC) + "/AudioStudio");
         v.put(MediaStore.MediaColumns.IS_PENDING, 1);
-        Uri uri = ctx.getContentResolver().insert(MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), v);
-        if (uri == null) throw new IOException("تعذّر إنشاء الملف في مجلد الموسيقى");
+        Uri collection = video ? MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                : MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY);
+        Uri uri = ctx.getContentResolver().insert(collection, v);
+        if (uri == null) throw new IOException(video ? "تعذّر إنشاء الفيديو في الاستديو" : "تعذّر إنشاء الملف في مجلد الموسيقى");
         return uri;
     }
 
@@ -229,10 +256,43 @@ public final class Exporter {
         Uri uri = insert(ctx, name + ".m4a", "audio/mp4");
         ContentResolver cr = ctx.getContentResolver();
         boolean ok = false;
-        MediaCodec enc = null;
-        MediaMuxer muxer = null;
-        try (Reader r = new Reader(src); ParcelFileDescriptor pfd = cr.openFileDescriptor(uri, "rw")) {
+        try (ParcelFileDescriptor pfd = cr.openFileDescriptor(uri, "rw")) {
             if (pfd == null) throw new IOException("تعذّر فتح الملف");
+            ok = encodeAac(src, new MediaMuxer(pfd.getFileDescriptor(), MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4), progress);
+        } finally {
+            if (ok) publish(ctx, uri); else cr.delete(uri, null, null);
+        }
+        if (!ok) throw new IOException("تعذّر ترميز الملف");
+        return uri;
+    }
+
+    private static Uri writeVideo(Context ctx, File src, File picture, String name, Progress progress) throws IOException {
+        File aac = new File(ctx.getCacheDir(), "snd-" + Ids.next() + ".m4a");
+        try {
+            if (!encodeAac(src, new MediaMuxer(aac.getPath(), MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4),
+                    f -> progress.update(0.7f * f))) throw new IOException("تعذّر ترميز الصوت");
+            Uri uri = insert(ctx, name + ".mp4", "video/mp4");
+            ContentResolver cr = ctx.getContentResolver();
+            boolean ok = false;
+            try (ParcelFileDescriptor pfd = cr.openFileDescriptor(uri, "rw")) {
+                if (pfd == null) throw new IOException("تعذّر فتح الملف");
+                VideoIO.join(picture, aac, pfd.getFileDescriptor(), f -> progress.update(0.7f + 0.3f * f));
+                ok = true;
+            } finally {
+                if (ok) publish(ctx, uri); else cr.delete(uri, null, null);
+            }
+            return uri;
+        } finally {
+            //noinspection ResultOfMethodCallIgnored
+            aac.delete();
+        }
+    }
+
+    /** Encode a raw mono float file as stereo AAC 192k into muxer (which this releases). */
+    private static boolean encodeAac(File src, MediaMuxer muxer, Progress progress) throws IOException {
+        boolean ok = false;
+        MediaCodec enc = null;
+        try (Reader r = new Reader(src)) {
             MediaFormat f = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, SR, 2);
             f.setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC);
             f.setInteger(MediaFormat.KEY_BIT_RATE, 192_000);
@@ -240,7 +300,6 @@ public final class Exporter {
             enc = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC);
             enc.configure(f, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
             enc.start();
-            muxer = new MediaMuxer(pfd.getFileDescriptor(), MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
             int muxTrack = -1;
             boolean muxStarted = false;
             MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
@@ -248,46 +307,53 @@ public final class Exporter {
             boolean inDone = false, outDone = false;
             float[] buf = new float[4096];
             while (!outDone) {
-                if (!inDone) {
-                    int ii = enc.dequeueInputBuffer(10_000);
-                    if (ii >= 0) {
-                        ByteBuffer ib = enc.getInputBuffer(ii);
-                        if (ib == null) throw new IOException("encoder input");
-                        ib.clear();
-                        ib.order(ByteOrder.LITTLE_ENDIAN);
-                        int frames = (int) Math.min(Math.min(buf.length, ib.remaining() / 4), n - fed);
-                        long pts = fed * 1_000_000L / SR;
-                        if (frames <= 0) {
-                            enc.queueInputBuffer(ii, 0, 0, pts, MediaCodec.BUFFER_FLAG_END_OF_STREAM);
-                            inDone = true;
-                        } else {
-                            r.read(fed, buf, frames);
-                            for (int i = 0; i < frames; i++) {
-                                short s = (short) Math.round(Math.max(-1f, Math.min(1f, buf[i])) * 32767f);
-                                ib.putShort(s);
-                                ib.putShort(s);
-                            }
-                            enc.queueInputBuffer(ii, 0, frames * 4, pts, 0);
-                            fed += frames;
-                            if (!progress.update(0.95f * fed / n)) throw new Progress.Cancelled();
+                boolean busy = false;
+                // Fill every free input buffer, then take every finished packet, without waiting
+                // while there is work to do (waiting for one packet at a time made export slow).
+                while (!inDone) {
+                    int ii = enc.dequeueInputBuffer(0);
+                    if (ii < 0) break;
+                    busy = true;
+                    ByteBuffer ib = enc.getInputBuffer(ii);
+                    if (ib == null) throw new IOException("encoder input");
+                    ib.clear();
+                    ib.order(ByteOrder.LITTLE_ENDIAN);
+                    int frames = (int) Math.min(Math.min(buf.length, ib.remaining() / 4), n - fed);
+                    long pts = fed * 1_000_000L / SR;
+                    if (frames <= 0) {
+                        enc.queueInputBuffer(ii, 0, 0, pts, MediaCodec.BUFFER_FLAG_END_OF_STREAM);
+                        inDone = true;
+                    } else {
+                        r.read(fed, buf, frames);
+                        for (int i = 0; i < frames; i++) {
+                            short sv = (short) Math.round(Math.max(-1f, Math.min(1f, buf[i])) * 32767f);
+                            ib.putShort(sv);
+                            ib.putShort(sv);
                         }
+                        enc.queueInputBuffer(ii, 0, frames * 4, pts, 0);
+                        fed += frames;
+                        if (!progress.update(0.95f * fed / n)) throw new Progress.Cancelled();
                     }
                 }
-                int oi = enc.dequeueOutputBuffer(info, 10_000);
-                if (oi == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
-                    muxTrack = muxer.addTrack(enc.getOutputFormat());
-                    muxer.start();
-                    muxStarted = true;
-                } else if (oi >= 0) {
-                    ByteBuffer ob = enc.getOutputBuffer(oi);
-                    boolean config = (info.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0;
-                    if (ob != null && info.size > 0 && !config && muxStarted) {
-                        ob.position(info.offset);
-                        ob.limit(info.offset + info.size);
-                        muxer.writeSampleData(muxTrack, ob, info);
+                while (true) {
+                    int oi = enc.dequeueOutputBuffer(info, busy ? 0 : 5_000);
+                    if (oi == MediaCodec.INFO_TRY_AGAIN_LATER) break;
+                    busy = true;
+                    if (oi == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                        muxTrack = muxer.addTrack(enc.getOutputFormat());
+                        muxer.start();
+                        muxStarted = true;
+                    } else if (oi >= 0) {
+                        ByteBuffer ob = enc.getOutputBuffer(oi);
+                        boolean config = (info.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0;
+                        if (ob != null && info.size > 0 && !config && muxStarted) {
+                            ob.position(info.offset);
+                            ob.limit(info.offset + info.size);
+                            muxer.writeSampleData(muxTrack, ob, info);
+                        }
+                        enc.releaseOutputBuffer(oi, false);
+                        if ((info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) { outDone = true; break; }
                     }
-                    enc.releaseOutputBuffer(oi, false);
-                    if ((info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) outDone = true;
                 }
             }
             if (muxStarted) muxer.stop();
@@ -297,12 +363,8 @@ public final class Exporter {
                 try { enc.stop(); } catch (RuntimeException ignored) { }
                 enc.release();
             }
-            if (muxer != null) {
-                try { muxer.release(); } catch (RuntimeException ignored) { }
-            }
-            if (ok) publish(ctx, uri); else cr.delete(uri, null, null);
+            try { muxer.release(); } catch (RuntimeException ignored) { }
         }
-        if (!ok) throw new IOException("تعذّر ترميز الملف");
-        return uri;
+        return ok;
     }
 }
