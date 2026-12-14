@@ -185,6 +185,51 @@ public class DspTest {
         }
     }
 
+    @Test public void deHumFindsAndRemovesHumKeepsVoice() {
+        int n = SR * 6;
+        float[] voice = new float[n], x = new float[n];
+        java.util.Random r = new java.util.Random(11);
+        for (int i = 0; i < n; i++) {
+            double tt = (double) i / SR;
+            for (int h = 1; h <= 15; h++) voice[i] += (float) (0.08 / h * Math.sin(2 * Math.PI * 137 * h * tt + h));
+            voice[i] += (float) (r.nextGaussian() * 0.003);
+            double hum = 0;
+            for (int h = 1; h <= 5; h++) hum += 0.02 / h * Math.sin(2 * Math.PI * 60.1 * h * tt);
+            x[i] = voice[i] + (float) hum;
+        }
+        DeHum.Hum hum = DeHum.detect(x, SR);
+        assertTrue(hum != null);
+        assertEquals(60.1, hum.hz, 0.1);
+        float[] y = BlockFx.runArray(new DeHum(hum, 30, SR), x, Progress.NONE);
+        assertTrue(amp(y, 60.1, SR * 2, SR * 2) < amp(x, 60.1, SR * 2, SR * 2) * 0.1);
+        assertEquals(1.0, amp(y, 137, SR * 2, SR * 2) / amp(voice, 137, SR * 2, SR * 2), 0.05);
+        assertTrue(DeHum.detect(voice, SR) == null);
+    }
+
+    @Test public void deClickRemovesShortClicksOnly() {
+        int n = SR * 3;
+        float[] clean = new float[n];
+        java.util.Random r = new java.util.Random(4);
+        for (int i = 0; i < n; i++) clean[i] = (float) (r.nextGaussian() * 0.001);
+        // A held vowel-like sound with bright harmonics from 1 s to 2 s.
+        for (int i = SR; i < 2 * SR; i++)
+            for (int h = 1; h <= 30; h++) clean[i] += (float) (0.1 / h * Math.sin(2 * Math.PI * 150 * h * i / SR));
+        float[] x = clean.clone();
+        int[] at = {SR / 2, (int) (2.5 * SR)};
+        for (int p : at) for (int i = 0; i < 30; i++) x[p + i] += (float) ((i % 2 == 0 ? 0.15 : -0.15) * Math.exp(-i / 8.0));
+        float[] y = BlockFx.runArray(new DeClick(SR, 12), x, Progress.NONE);
+        for (int p : at) {
+            double in = 0, out = 0;
+            for (int i = p - 48; i < p + 96; i++) { in += sq(x[i] - clean[i]); out += sq(y[i] - clean[i]); }
+            assertTrue(out < in * 0.05);
+        }
+        double diff = 0, ref = 0;
+        for (int i = SR; i < 2 * SR; i++) { diff += sq(y[i] - clean[i]); ref += sq(clean[i]); }
+        assertTrue(diff < ref * 1e-4);
+    }
+
+    private static double sq(double v) { return v * v; }
+
     private static double amp(float[] x, double hz, int from, int len) {
         double c = 0, s = 0;
         for (int i = from; i < from + len; i++) {

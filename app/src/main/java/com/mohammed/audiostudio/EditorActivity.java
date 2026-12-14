@@ -33,6 +33,8 @@ import com.mohammed.audiostudio.dsp.BlockFx;
 import com.mohammed.audiostudio.audio.Calibrator;
 import com.mohammed.audiostudio.dsp.DeReverb;
 import com.mohammed.audiostudio.dsp.NoiseReduce;
+import com.mohammed.audiostudio.dsp.DeHum;
+import com.mohammed.audiostudio.dsp.DeClick;
 import com.mohammed.audiostudio.dsp.Space;
 import com.mohammed.audiostudio.dsp.Tempo;
 import com.mohammed.audiostudio.ui.WavePicker;
@@ -1052,6 +1054,8 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         items.add(new Dialogs.Item(Icons.VOICE, Theme.ACCENT2, "إزالة صدى الغرفة", "يخفف الرنّة والصدى (للصدى الخفيف والمتوسط)", this::dereverbDialog));
         items.add(new Dialogs.Item(Icons.SILENCE, Theme.AMBER, "إزالة الصمت", "يقصّر الفراغات الطويلة بين الكلام", () -> videoGuard("«إزالة الصمت»", null, this::silenceDialog)));
         items.add(new Dialogs.Item(Icons.FADE, Theme.ACCENT2, "مزيل الصفير (De-esser)", "يخفف حدّة السين والشين والصاد", this::deEsserDialog));
+        items.add(new Dialogs.Item(Icons.VOLUME, Theme.AMBER, "مزيل الطنين الكهربائي", "طنين الكهرباء والشواحن (60 أو 50 هرتز)، يلقاه لحاله", this::deHumDialog));
+        items.add(new Dialogs.Item(Icons.WAND, Theme.ACCENT2, "مزيل طقطقة الفم", "أصوات الريق والشفايف القصيرة بين الكلام", this::deClickDialog));
         items.add(new Dialogs.Item(Icons.GATE, Theme.GREEN, "بوابة الضوضاء", "تكتم الضجة الخفيفة بين الكلام", this::gateDialog));
         items.add(Dialogs.Item.header("تحسين الصوت"));
         items.add(new Dialogs.Item(Icons.MIC, Theme.ACCENT, "صوت إذاعي بضغطة", "فلتر + كمبرسر + وضوح، جاهز", this::broadcastDialog));
@@ -1372,6 +1376,34 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
             float thr = Dynamics.DeEsser.suggestThreshold(sample, SR, freq[0]) - 2f - 8f * s;
             return new Dynamics.DeEsser(SR, freq[0], thr, 3f + 9f * s);
         }), "جاري إزالة الصفير…", null);
+    }
+
+    private void deHumDialog() {
+        Target g = target();
+        if (g == null) return;
+        DeHum.Hum hum = DeHum.detect(probe(g), SR);
+        if (hum == null) {
+            Dialogs.message(this, "مزيل الطنين", "ما لقيت طنين كهربائي واضح في هالجزء. إذا الضجة مثل صوت مكيف أو مروحة، استخدم «إزالة الضوضاء بعينة».");
+            return;
+        }
+        LinearLayout box = box(g);
+        TextView found = Theme.text(this, String.format(java.util.Locale.US, "لقيت طنين على %.1f هرتز", hum.hz), 15, Theme.AMBER, true);
+        box.addView(found);
+        Dialogs.Slider depth = new Dialogs.Slider(this, "قوة الإزالة", 10, 40, 30, 30, v -> Math.round(v) + " dB");
+        box.addView(depth.view);
+        box.addView(Dialogs.note(this, "يقص تردد الطنين وتوافقياته بس، كل واحد بعرض 4 هرتز، فصوتك ما يتأثر."));
+        showFx("مزيل الطنين", box, g, () -> stream(() -> new DeHum(hum, depth.get(), SR)), "أشيل الطنين…", null);
+    }
+
+    private void deClickDialog() {
+        Target g = target();
+        if (g == null) return;
+        final float[] sens = {12f};
+        LinearLayout box = box(g);
+        box.addView(Dialogs.note(this, "الحساسية"));
+        box.addView(Dialogs.chips(this, new String[]{"خفيف", "عادي", "قوي"}, 1, i -> sens[0] = i == 0 ? 15f : i == 1 ? 12f : 9f));
+        box.addView(Dialogs.note(this, "يدوّر على الطقطقات القصيرة (أقل من 5 ملي ثانية) اللي حولها هدوء، ويخفض حدّتها بس. الحروف مثل ت وك وس أطول من الطقطقة فما يلمسها. لو بقى شي جرّب «قوي»."));
+        showFx("مزيل طقطقة الفم", box, g, () -> stream(() -> new DeClick(SR, sens[0])), "أشيل الطقطقة…", null);
     }
 
     private void silenceDialog() {

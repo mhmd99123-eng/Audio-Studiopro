@@ -43,38 +43,50 @@ public final class DeHum extends BlockFx {
         Hum best = null;
         double bestScore = 0;
         for (double base : new double[]{50, 60}) {
-            List<Integer> found = new ArrayList<>();
-            double score = 0, fSum = 0, wSum = 0;
+            // Peaks near each multiple of the base that stand out from their surroundings.
+            List<double[]> cand = new ArrayList<>(); // {h, frequency / h, weight}
             for (int h = 1; h * base < Math.min(4000, sr / 2.0 - 50); h++) {
                 double centre = h * base;
-                int lo = (int) Math.floor(centre * 0.985 / binHz), hi = (int) Math.ceil(centre * 1.015 / binHz);
+                double reach = Math.max(centre * 0.005, 1.5 * binHz);
+                int lo = Math.max(2, (int) Math.floor((centre - reach) / binHz));
+                int hi = Math.min(pow.length - 3, (int) Math.ceil((centre + reach) / binHz));
                 int peak = lo;
                 for (int k = lo; k <= hi; k++) if (pow[k] > pow[peak]) peak = k;
                 // Background: median of the bins around (±10 Hz), leaving out the peak itself.
                 int span = (int) Math.round(10 / binHz), guard = (int) Math.round(2 / binHz);
-                double[] around = new double[2 * span];
+                double[] around = new double[2 * span + 1];
                 int n = 0;
                 for (int k = peak - span; k <= peak + span; k++)
                     if (Math.abs(k - peak) > guard && k > 0 && k < pow.length) around[n++] = pow[k];
                 if (n == 0) continue;
                 Arrays.sort(around, 0, n);
                 double ratio = pow[peak] / (around[n / 2] + 1e-30);
-                if (ratio < 8) continue; // 9 dB above its surroundings
-                found.add(h);
-                double w = Math.log(ratio);
-                score += w;
+                if (ratio < 5) continue; // 7 dB above its surroundings
                 // Parabolic interpolation for the exact frequency.
-                double a = pow[peak - 1], b = pow[peak], c = pow[peak + 1];
+                double a = Math.log(pow[peak - 1] + 1e-30), b = Math.log(pow[peak] + 1e-30), c = Math.log(pow[peak + 1] + 1e-30);
                 double d = (a - 2 * b + c) == 0 ? 0 : 0.5 * (a - c) / (a - 2 * b + c);
-                fSum += w * ((peak + d) * binHz / h);
-                wSum += w;
+                cand.add(new double[]{h, (peak + d) * binHz / h, Math.log(ratio)});
             }
-            if (found.isEmpty() || score <= bestScore) continue;
-            // The hum itself or at least two harmonics must be there.
-            if (!found.contains(1) && found.size() < 2) continue;
+            // Hum always has its first or second harmonic; take the frequency from those...
+            double fSum = 0, wSum = 0;
+            for (double[] c : cand) if (c[0] <= 2) { fSum += c[2] * c[1]; wSum += c[2]; }
+            if (wSum == 0) continue;
+            double f0 = fSum / wSum;
+            // ...and keep only peaks that sit exactly on its multiples (a voice does not).
+            List<Integer> found = new ArrayList<>();
+            double score = 0;
+            fSum = 0; wSum = 0;
+            for (double[] c : cand) {
+                if (Math.abs(c[1] - f0) > 0.15) continue;
+                found.add((int) c[0]);
+                score += c[2];
+                fSum += c[2] * c[0] * c[1];
+                wSum += c[2] * c[0];
+            }
+            if (found.size() < 2 || score <= bestScore) continue;
             // Cut every harmonic up to the highest one found: the ones in between are usually
             // there too, just hidden under the voice, and a 4 Hz notch costs the voice nothing.
-            int top = found.get(found.size() - 1);
+            int top = Math.max(8, found.get(found.size() - 1));
             int[] hs = new int[top];
             for (int i = 0; i < top; i++) hs[i] = i + 1;
             bestScore = score;
@@ -91,7 +103,7 @@ public final class DeHum extends BlockFx {
         notches = new Biquad.State[hum.harmonics.length];
         for (int i = 0; i < notches.length; i++) {
             double f = hum.hz * hum.harmonics[i];
-            notches[i] = new Biquad.State(Biquad.peaking(sr, f, f / WIDTH_HZ, -Math.abs(depthDb)));
+            notches[i] = new Biquad.State(Biquad.notch(sr, f, f / WIDTH_HZ, depthDb));
         }
     }
 
