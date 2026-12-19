@@ -45,7 +45,7 @@ public final class TimelineView extends View {
         void onScrubEnd();
     }
 
-    private enum Mode { NONE, PAN, MOVE, TRIM_L, TRIM_R, SELECT, SEL_A, SEL_B, SCRUB, ZOOM, SELECT_START }
+    private enum Mode { NONE, PAN, MOVE, TRIM_L, TRIM_R, SELECT, SEL_A, SEL_B, SCRUB, ZOOM, SELECT_START, REORDER }
 
     private final Host host;
     private final int sr = Project.SAMPLE_RATE;
@@ -79,6 +79,13 @@ public final class TimelineView extends View {
     private int dragTrackFrom, dragTrackTo;
     private Clip dragClip;           // working copy while moving or trimming
     private long dragGrabOffset;
+    private long dragOrigStart;
+    private boolean snapped;
+    // CapCut-style reordering (long press on a clip): clips shown as equal tiles.
+    private final float tileW, tileGap;
+    private String roId;
+    private int roFrom, roTo, roIndex, roOrigIndex;
+    private float roX0, roX, roY;
     private float[] rawBuf = new float[0];
 
     public TimelineView(Context c, Host host) {
@@ -91,6 +98,8 @@ public final class TimelineView extends View {
         edgeZone = Theme.dpf(c, 22);
         snapPx = Theme.dpf(c, 12);
         touchSlop = Theme.dpf(c, 8);
+        tileW = Theme.dpf(c, 66);
+        tileGap = Theme.dpf(c, 6);
         text.setColor(Theme.TEXT);
         text.setTextSize(Theme.dpf(c, 13));
         text.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
@@ -241,6 +250,10 @@ public final class TimelineView extends View {
             c.drawRect(headerW, top + laneH - 1, w, top + laneH, paint);
             int color = Theme.trackColor(i);
             boolean audible = p.audible(t);
+            if (mode == Mode.REORDER && (i == roFrom || i == roTo)) {
+                drawReorderLane(c, t, i, top, color);
+                continue;
+            }
             for (Clip cl : t.clips) {
                 if (dragClip != null && cl.id.equals(dragClip.id)) {
                     drawClip(c, cl, top, color, false, 0.25f);
@@ -269,6 +282,16 @@ public final class TimelineView extends View {
         if (dragClip != null) {
             int ti = mode == Mode.MOVE ? dragTrackTo : dragTrackFrom;
             drawClip(c, dragClip, laneTop(ti), Theme.trackColor(ti), true, 1f);
+            if (mode == Mode.MOVE) drawMoveLabel(c, laneTop(ti));
+        }
+        // Tile being reordered, under the finger
+        if (mode == Mode.REORDER) {
+            Clip cl = p.tracks.get(roFrom).find(roId);
+            if (cl != null) {
+                int ti = roTo;
+                float top = laneTop(ti) - Theme.dpf(getContext(), 6);
+                drawTile(c, cl, roX - tileW / 2f, top, Theme.trackColor(roFrom), true);
+            }
         }
         // Range selection
         if (hasRange() && selectedTrack >= 0 && selectedTrack < p.tracks.size()) {
@@ -337,6 +360,90 @@ public final class TimelineView extends View {
             path.close();
             c.drawPath(path, paint);
         }
+    }
+
+    /** A lane during reordering: its clips as equal tiles, with a free slot where the tile will land. */
+    private void drawReorderLane(Canvas c, Track t, int lane, float top, int color) {
+        int k = 0;
+        for (Clip cl : t.clips) {
+            if (lane == roFrom && cl.id.equals(roId)) continue;
+            if (lane == roTo && k == roIndex) k++;
+            drawTile(c, cl, roX0 + k * (tileW + tileGap), top, color, false);
+            k++;
+        }
+        if (lane == roTo) {
+            // The landing slot
+            float x = roX0 + roIndex * (tileW + tileGap), pad = Theme.dpf(getContext(), 5);
+            r.set(x, top + pad, x + tileW, top + laneH - pad);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(Theme.dpf(getContext(), 1.5f));
+            paint.setColor(Theme.alpha(Theme.TEXT, 0.5f));
+            c.drawRoundRect(r, Theme.dpf(getContext(), 8), Theme.dpf(getContext(), 8), paint);
+            paint.setStyle(Paint.Style.FILL);
+        }
+    }
+
+    private void drawTile(Canvas c, Clip cl, float left, float top, int color, boolean lifted) {
+        int w = getWidth();
+        if (left + tileW < headerW || left > w) return;
+        float pad = Theme.dpf(getContext(), 5);
+        float y1 = top + pad, y2 = top + laneH - pad;
+        float rad = Theme.dpf(getContext(), 8);
+        c.save();
+        c.clipRect(headerW, 0, w, getHeight());
+        r.set(left, y1, left + tileW, y2);
+        paint.setStyle(Paint.Style.FILL);
+        if (lifted) {
+            paint.setColor(0x66000000);
+            r.offset(0, Theme.dpf(getContext(), 4));
+            c.drawRoundRect(r, rad, rad, paint);
+            r.offset(0, -Theme.dpf(getContext(), 4));
+        }
+        paint.setColor(lifted ? Theme.alpha(color, 0.45f) : Theme.alpha(color, 0.24f));
+        c.drawRoundRect(r, rad, rad, paint);
+        // Whole clip squeezed into the tile
+        float[] pk = host.sources().peaks(cl.src);
+        float mid = (y1 + y2) / 2f - Theme.dpf(getContext(), 5), half = (y2 - y1) / 2f - Theme.dpf(getContext(), 10);
+        if (pk != null && cl.length > 0) {
+            wave.setColor(Theme.alpha(color, 0.95f));
+            float g = Dsp.dbToGain(cl.gainDb);
+            int cols = (int) (tileW - Theme.dpf(getContext(), 8));
+            float x0 = left + Theme.dpf(getContext(), 4);
+            for (int x = 0; x < cols; x++) {
+                long sa = cl.srcStart + cl.length * x / cols, sb = cl.srcStart + cl.length * (x + 1) / cols;
+                int ba = (int) (sa / SourceWriter.PEAK_BLOCK), bb = (int) (sb / SourceWriter.PEAK_BLOCK);
+                float m = 0f;
+                for (int i = Math.max(0, ba); i <= bb && i < pk.length; i++) m = Math.max(m, pk[i]);
+                float v = level(m * g) * half;
+                c.drawLine(x0 + x, mid - v, x0 + x, mid + v + 1, wave);
+            }
+        }
+        small.setColor(Theme.TEXT);
+        small.setTextAlign(Paint.Align.CENTER);
+        c.drawText(String.format(java.util.Locale.US, "%.1f ث", cl.length / (double) sr), left + tileW / 2f, y2 - Theme.dpf(getContext(), 5), small);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(Theme.dpf(getContext(), lifted ? 2 : 1));
+        paint.setColor(lifted ? Theme.TEXT : Theme.alpha(color, 0.6f));
+        c.drawRoundRect(r, rad, rad, paint);
+        paint.setStyle(Paint.Style.FILL);
+        c.restore();
+    }
+
+    /** While moving a clip freely: its start time and how far it moved. */
+    private void drawMoveLabel(Canvas c, float top) {
+        double delta = (dragClip.start - dragOrigStart) / (double) sr;
+        String s = Theme.time(dragClip.start, sr, true) + String.format(java.util.Locale.US, "  (%+.1f ث)", delta);
+        text.setTextAlign(Paint.Align.CENTER);
+        float tw = text.measureText(s), padX = Theme.dpf(getContext(), 8);
+        float cx = Math.max(headerW + tw / 2 + padX, Math.min(getWidth() - tw / 2 - padX, xOf(dragClip.start)));
+        float cy = Math.max(rulerH + Theme.dpf(getContext(), 14), top - Theme.dpf(getContext(), 2));
+        r.set(cx - tw / 2 - padX, cy - Theme.dpf(getContext(), 13), cx + tw / 2 + padX, cy + Theme.dpf(getContext(), 7));
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(snapped ? Theme.AMBER : Theme.TEXT);
+        c.drawRoundRect(r, Theme.dpf(getContext(), 10), Theme.dpf(getContext(), 10), paint);
+        text.setColor(Theme.BG);
+        c.drawText(s, cx, cy + Theme.dpf(getContext(), 1), text);
+        text.setColor(Theme.TEXT);
     }
 
     private void drawClip(Canvas c, Clip cl, float top, int color, boolean selected, float alpha) {
@@ -625,7 +732,8 @@ public final class TimelineView extends View {
             boolean narrow = x2 - x1 < edgeZone * 3;
             if (Math.abs(x - x1) < edgeZone && (!narrow || x < (x1 + x2) / 2)) pending = Mode.TRIM_L;
             else if (Math.abs(x - x2) < edgeZone) pending = Mode.TRIM_R;
-            // Moving a clip needs a long press first (see longPress), so a normal drag only scrolls.
+            // Dragging the selected clip moves it to any time; a drag anywhere else scrolls.
+            else if (x > x1 && x < x2) pending = Mode.MOVE;
         }
         // Range edges inside the lane also work as handles.
         if (pending == Mode.PAN && hasRange() && ti == selectedTrack) {
@@ -677,11 +785,29 @@ public final class TimelineView extends View {
                 break;
             }
             case MOVE: {
-                long start = Math.max(0, sampleAt(x) - dragGrabOffset);
-                start = snapClip(start, dragClip.length, dragClip.id);
+                long raw = Math.max(0, sampleAt(x) - dragGrabOffset);
+                long start = snapClip(raw, dragClip.length, dragClip.id);
+                boolean now = start != raw;
+                if (now && !snapped) performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+                snapped = now;
                 dragClip.start = start;
                 int ti = trackAt(y);
                 if (ti >= 0) dragTrackTo = ti;
+                break;
+            }
+            case REORDER: {
+                roX = x;
+                roY = y;
+                int ti = trackAt(y);
+                if (ti >= 0) roTo = ti;
+                float zone = Theme.dpf(getContext(), 36);
+                if (x > getWidth() - zone) roX0 -= Theme.dpf(getContext(), 10);
+                else if (x < headerW + zone) roX0 += Theme.dpf(getContext(), 10);
+                int count = host.project().tracks.get(roTo).clips.size() - (roTo == roFrom ? 1 : 0);
+                int idx = (int) Math.floor((x - roX0 + tileGap / 2f) / (tileW + tileGap));
+                idx = Math.max(0, Math.min(count, idx));
+                if (idx != roIndex) performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+                roIndex = idx;
                 break;
             }
             case TRIM_L: {
@@ -724,14 +850,19 @@ public final class TimelineView extends View {
         dragClip = sel.copy();
         dragTrackFrom = dragTrackTo = selectedTrack;
         dragGrabOffset = sampleAt(downX) - sel.start;
+        dragOrigStart = sel.start;
+        snapped = false;
     }
 
     private void cancelDrag() {
         dragClip = null;
+        roId = null;
         invalidate();
     }
 
     private void up(boolean cancelled) {
+        if (mode == Mode.REORDER && roId != null && !cancelled) commitReorder();
+        roId = null;
         if (dragClip != null && !cancelled) commitDrag();
         dragClip = null;
         if (mode == Mode.SCRUB) host.onScrubEnd();
@@ -768,6 +899,21 @@ public final class TimelineView extends View {
             orig.clampFades();
         }
         selectedClipId = dragClip.id;
+        host.afterEdit(true);
+        host.onSelectionChanged();
+    }
+
+    private void commitReorder() {
+        Project p = host.project();
+        if (roFrom >= p.tracks.size() || roTo >= p.tracks.size()) return;
+        Track from = p.tracks.get(roFrom), to = p.tracks.get(roTo);
+        if (from.find(roId) == null) return;
+        if (roFrom == roTo && roIndex == roOrigIndex) return; // put back where it was
+        host.beforeEdit();
+        if (roFrom == roTo) Edits.reorder(from, roId, roIndex);
+        else Edits.moveToTrack(from, to, roId, roIndex);
+        selectedTrack = roTo;
+        selectedClipId = roId;
         host.afterEdit(true);
         host.onSelectionChanged();
     }
@@ -837,16 +983,22 @@ public final class TimelineView extends View {
         int ti = trackAt(y);
         if (ti < 0) return;
         performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
-        // Long press on a clip lifts it: drag it left/right or to another track.
-        Clip hit = Edits.clipAt(host.project().tracks.get(ti), sampleAt(x));
+        // Long press on a clip: all clips of the track shrink to tiles (CapCut style); drag the
+        // tile left/right to change the order, or up/down to put it on another track.
+        Track track = host.project().tracks.get(ti);
+        Clip hit = Edits.clipAt(track, sampleAt(x));
         if (hit != null && !selectMode) {
+            track.sort();
             selectedTrack = ti;
             selectedClipId = hit.id;
             clearRange();
-            dragClip = hit.copy();
-            dragTrackFrom = dragTrackTo = ti;
-            dragGrabOffset = sampleAt(x) - hit.start;
-            mode = Mode.MOVE;
+            roId = hit.id;
+            roFrom = roTo = ti;
+            roOrigIndex = roIndex = track.clips.indexOf(hit);
+            roX0 = x - (roIndex * (tileW + tileGap) + tileW / 2f);
+            roX = x;
+            roY = y;
+            mode = Mode.REORDER;
             host.onSelectionChanged();
             invalidate();
             return;
@@ -870,6 +1022,10 @@ public final class TimelineView extends View {
         for (long e : extra) {
             float d = Math.abs(xOf(e) - xOf(s));
             if (d < bestD) { bestD = d; best = e; }
+        }
+        for (com.mohammed.audiostudio.model.Marker m : p.markers) {
+            float d = Math.abs(xOf(m.pos) - xOf(s));
+            if (d < bestD) { bestD = d; best = m.pos; }
         }
         for (Track t : p.tracks) for (Clip c : t.clips) {
             if (c.id.equals(ignoreClip)) continue;

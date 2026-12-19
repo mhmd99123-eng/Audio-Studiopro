@@ -96,6 +96,10 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
     private IconButton selectBtn, pasteBtn, beatBtn;
     private LinearLayout selBar;
     private View selBarBox;
+    private View clipBarBox;
+    private TextView clipBarInfo;
+    private long lastNudge;
+    private String lastNudgeClip;
     private long playUntil = -1;
     private boolean resumeAfterScrub;
     private IconButton splitBtn, deleteBtn, rippleBtn, dupBtn, fadeBtn, gainBtn;
@@ -331,6 +335,22 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         selBarBox = shs;
         selBarBox.setVisibility(View.GONE);
         root.addView(selBarBox);
+        // Exact moves for the selected clip (shown while a clip is selected)
+        LinearLayout clipBar = new LinearLayout(this);
+        clipBar.setOrientation(LinearLayout.HORIZONTAL);
+        clipBar.setGravity(Gravity.CENTER_VERTICAL);
+        clipBar.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
+        clipBar.setBackgroundColor(Theme.alpha(Theme.ACCENT, 0.08f));
+        clipBar.setPadding(Theme.dp(this, 4), Theme.dp(this, 2), Theme.dp(this, 10), Theme.dp(this, 2));
+        clipBar.addView(tool(Icons.REWIND, "قبل 0.1ث", Theme.TEXT, () -> nudgeClip(-SR / 10)));
+        clipBar.addView(tool(Icons.FORWARD, "بعد 0.1ث", Theme.TEXT, () -> nudgeClip(SR / 10)));
+        clipBar.addView(tool(Icons.TO_START, "للمؤشر", Theme.ACCENT2, this::clipToPlayhead));
+        clipBarInfo = Theme.text(this, "", 12.5f, Theme.TEXT2, false);
+        clipBarInfo.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        clipBar.addView(clipBarInfo, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        clipBarBox = clipBar;
+        clipBarBox.setVisibility(View.GONE);
+        root.addView(clipBarBox);
         root.addView(hs);
 
         // Transport
@@ -378,6 +398,52 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         return b;
     }
 
+    /**
+     * Move the selected clip a little earlier or later. It stops at the clip next to it instead
+     * of covering it. Quick taps in a row count as one step for undo.
+     */
+    private void nudgeClip(long by) {
+        Clip c = timeline.selectedClip();
+        Track t = selTrack();
+        if (c == null || t == null) return;
+        long lo = 0, hi = Long.MAX_VALUE;
+        for (Clip k : t.clips) {
+            if (k == c) continue;
+            if (k.end() <= c.start) lo = Math.max(lo, k.end());
+            else if (k.start >= c.end()) hi = Math.min(hi, k.start);
+        }
+        long ns = Math.max(lo, Math.min(hi - c.length, c.start + by));
+        if (ns == c.start) { Dialogs.toast(this, by < 0 ? "لاصق في اللي قبله" : "لاصق في اللي بعده"); return; }
+        long now = System.currentTimeMillis();
+        if (!c.id.equals(lastNudgeClip) || now - lastNudge > 1500) history.save(project);
+        lastNudge = now;
+        lastNudgeClip = c.id;
+        c.start = ns;
+        t.sort();
+        afterEdit(true);
+        timeline.invalidate();
+    }
+
+    /** Make the selected clip start exactly at the playhead. */
+    private void clipToPlayhead() {
+        Clip c = timeline.selectedClip();
+        Track t = selTrack();
+        if (c == null || t == null) return;
+        long pos = engine.position();
+        if (pos == c.start) return;
+        boolean covers = false;
+        for (Clip k : t.clips) if (k != c && k.start < pos + c.length && k.end() > pos) covers = true;
+        history.save(project);
+        t.clips.remove(c);
+        Clip moved = c.copy();
+        moved.start = pos;
+        Edits.insertOverwrite(t, moved);
+        timeline.selectedClipId = moved.id;
+        afterEdit(true);
+        timeline.invalidate();
+        if (covers) Dialogs.toast(this, "غطّى على جزء من مقطع ثاني. تقدر تتراجع ↶");
+    }
+
     private void updateUi() {
         if (project == null) return;
         AudioEngine.State st = engine.state();
@@ -395,6 +461,9 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         pasteBtn.setEnabled(idle && session.clipboard != null && !session.clipboard.isEmpty());
         beatBtn.setVisibility(firstLoopTrack() != null && !firstLoopTrack().click ? View.VISIBLE : View.GONE);
         selBarBox.setVisibility(range && st != AudioEngine.State.RECORDING ? View.VISIBLE : View.GONE);
+        boolean clipTools = clip != null && !range && idle;
+        clipBarBox.setVisibility(clipTools ? View.VISIBLE : View.GONE);
+        if (clipTools) clipBarInfo.setText("يبدأ " + Theme.time(clip.start, SR, true));
         selectBtn.color(timeline.selectMode ? Theme.ACCENT2 : Theme.TEXT).background(timeline.selectMode ? Theme.alpha(Theme.ACCENT2, 0.16f) : 0);
         dupBtn.setEnabled(idle && clip != null);
         fadeBtn.setEnabled(idle && clip != null);
@@ -410,11 +479,11 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         } else if (timeline.selectMode) {
             hint.setText("وضع التحديد: اسحب على المسار عشان تحدد جزء");
         } else if (clip != null) {
-            hint.setText("اضغط مطوّلًا على المقطع وحرّكه، أو اسحب الدوائر على أطرافه لقصّه");
+            hint.setText("اسحب المقطع لتحريكه على أي ثانية  •  مطوّل = ترتيب المقاطع  •  الأطراف = قص");
         } else if (project.duration() == 0) {
             hint.setText("اضغط الزر الأحمر وابدأ الكلام");
         } else {
-            hint.setText("ضغط مطوّل على مقطع = تحريك  •  زر «تحديد» = تحديد جزء");
+            hint.setText("اضغط على مقطع عشان تختاره وتسحبه  •  مطوّل على مقطع = ترتيب  •  «تحديد» = تحديد جزء");
         }
         timeline.invalidate();
     }

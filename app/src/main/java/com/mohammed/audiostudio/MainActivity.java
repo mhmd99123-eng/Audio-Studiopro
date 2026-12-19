@@ -38,6 +38,11 @@ public final class MainActivity extends Activity {
     private ProjectStore store;
     private BeatStore beats;
     private LinearLayout list;
+    // Picking several projects (long press) to delete them together.
+    private final java.util.LinkedHashSet<String> picked = new java.util.LinkedHashSet<>();
+    private boolean picking;
+    private LinearLayout pickBar;
+    private TextView pickCount;
 
     @Override
     protected void onCreate(Bundle b) {
@@ -85,7 +90,11 @@ public final class MainActivity extends Activity {
         list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
         root.addView(list);
-        setContentView(scroll);
+        android.widget.FrameLayout frame = new android.widget.FrameLayout(this);
+        frame.addView(scroll);
+        frame.addView(buildPickBar(), new android.widget.FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
+        setContentView(frame);
         if (b == null) handleShare(getIntent());
     }
 
@@ -246,7 +255,12 @@ public final class MainActivity extends Activity {
             int pad = Theme.dp(this, 14);
             card.setPadding(pad, pad, pad, pad);
             card.setBackground(Theme.rounded(Theme.SURFACE, Theme.dpf(this, 18)));
-            IconButton ic = new IconButton(this, Icons.VOICE, null).color(Theme.ACCENT2).background(Theme.alpha(Theme.ACCENT2, 0.14f)).scale(0.5f);
+            boolean on = picked.contains(p.id);
+            if (picking && on) card.setBackground(Theme.outlined(Theme.alpha(Theme.ACCENT, 0.16f), Theme.ACCENT, Theme.dpf(this, 18), Theme.dp(this, 2)));
+            IconButton ic = picking
+                    ? new IconButton(this, on ? Icons.CHECK : Icons.VOICE, null).color(on ? Color.WHITE : Theme.TEXT3)
+                            .background(on ? Theme.ACCENT : Theme.alpha(Theme.TEXT3, 0.14f)).scale(0.5f)
+                    : new IconButton(this, Icons.VOICE, null).color(Theme.ACCENT2).background(Theme.alpha(Theme.ACCENT2, 0.14f)).scale(0.5f);
             ic.setClickable(false);
             card.addView(ic, new LinearLayout.LayoutParams(Theme.dp(this, 46), Theme.dp(this, 46)));
             LinearLayout texts = new LinearLayout(this);
@@ -258,13 +272,91 @@ public final class MainActivity extends Activity {
             card.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
             IconButton more = new IconButton(this, Icons.MORE, null).color(Theme.TEXT2).scale(0.45f);
             more.setOnClickListener(v -> projectMenu(p));
-            card.addView(more, new LinearLayout.LayoutParams(Theme.dp(this, 40), Theme.dp(this, 40)));
-            card.setOnClickListener(v -> open(p.id));
-            card.setOnLongClickListener(v -> { projectMenu(p); return true; });
+            if (!picking) card.addView(more, new LinearLayout.LayoutParams(Theme.dp(this, 40), Theme.dp(this, 40)));
+            card.setOnClickListener(v -> { if (picking) togglePick(p); else open(p.id); });
+            card.setOnLongClickListener(v -> { togglePick(p); return true; });
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             lp.bottomMargin = Theme.dp(this, 10);
             list.addView(card, lp);
         }
+    }
+
+    private boolean isRecording(String id) {
+        Session live = Session.current();
+        return live != null && live.project.id.equals(id)
+                && live.engine.state() == com.mohammed.audiostudio.audio.AudioEngine.State.RECORDING;
+    }
+
+    private void togglePick(Project p) {
+        if (isRecording(p.id)) { Dialogs.toast(this, "هذا المشروع يسجّل الحين"); return; }
+        if (!picked.remove(p.id)) picked.add(p.id);
+        setPicking(!picked.isEmpty());
+    }
+
+    private void setPicking(boolean on) {
+        if (!on) picked.clear();
+        picking = on;
+        pickBar.setVisibility(on ? View.VISIBLE : View.GONE);
+        pickCount.setText("محدد " + picked.size());
+        list.setPadding(0, 0, 0, on ? Theme.dp(this, 90) : 0);
+        refresh();
+    }
+
+    private View buildPickBar() {
+        pickBar = new LinearLayout(this);
+        pickBar.setOrientation(LinearLayout.HORIZONTAL);
+        pickBar.setGravity(Gravity.CENTER_VERTICAL);
+        pickBar.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        int p = Theme.dp(this, 12);
+        pickBar.setPadding(p, p, p, p + Theme.dp(this, 8));
+        pickBar.setBackground(Theme.rounded(Theme.SURFACE2, Theme.dpf(this, 22)));
+        pickBar.setElevation(Theme.dpf(this, 8));
+        IconButton close = new IconButton(this, Icons.CLOSE, null).color(Theme.TEXT).scale(0.45f);
+        close.setOnClickListener(v -> setPicking(false));
+        pickBar.addView(close, new LinearLayout.LayoutParams(Theme.dp(this, 44), Theme.dp(this, 44)));
+        pickCount = Theme.text(this, "", 16, Theme.TEXT, true);
+        pickCount.setPadding(Theme.dp(this, 6), 0, 0, 0);
+        pickBar.addView(pickCount, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView all = Theme.text(this, "تحديد الكل", 14, Theme.ACCENT, true);
+        int bp = Theme.dp(this, 10);
+        all.setPadding(bp, bp, bp, bp);
+        all.setOnClickListener(v -> {
+            List<Project> ps = store.list();
+            boolean everything = true;
+            for (Project q : ps) if (!isRecording(q.id) && !picked.contains(q.id)) everything = false;
+            picked.clear();
+            if (!everything) for (Project q : ps) if (!isRecording(q.id)) picked.add(q.id);
+            setPicking(!picked.isEmpty());
+        });
+        pickBar.addView(all);
+        TextView del = Theme.text(this, "حذف", 15, Color.WHITE, true);
+        del.setPadding(Theme.dp(this, 18), bp, Theme.dp(this, 18), bp);
+        del.setBackground(Theme.rounded(Theme.RED, Theme.dpf(this, 14)));
+        del.setOnClickListener(v -> {
+            int n = picked.size();
+            if (n == 0) return;
+            Dialogs.confirm(this, n == 1 ? "حذف مشروع؟" : "حذف " + n + " مشاريع؟",
+                    "بتنحذف نهائيًا مع كل الصوت اللي فيها.", "حذف", () -> {
+                        for (String id : new ArrayList<>(picked)) if (!isRecording(id)) store.delete(id);
+                        setPicking(false);
+                    });
+        });
+        LinearLayout.LayoutParams dl = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        dl.leftMargin = Theme.dp(this, 6);
+        pickBar.addView(del, dl);
+        pickBar.setVisibility(View.GONE);
+        LinearLayout wrap = new LinearLayout(this);
+        int m = Theme.dp(this, 12);
+        wrap.setPadding(m, 0, m, m);
+        wrap.addView(pickBar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        return wrap;
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    public void onBackPressed() {
+        if (picking) { setPicking(false); return; }
+        super.onBackPressed();
     }
 
     private void projectMenu(Project p) {

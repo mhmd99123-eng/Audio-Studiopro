@@ -178,6 +178,48 @@ public final class Edits {
     }
 
     /** Clip under a timeline position on a track, or null. */
+    /**
+     * Put a clip at another place in its track's order (0 = first), CapCut style: afterwards all
+     * the clips sit back to back, starting where the first clip started.
+     */
+    public static void reorder(Track t, String clipId, int index) {
+        t.sort();
+        Clip c = t.find(clipId);
+        if (c == null || t.clips.isEmpty()) return;
+        long at = t.clips.get(0).start;
+        t.clips.remove(c);
+        t.clips.add(Math.max(0, Math.min(index, t.clips.size())), c);
+        for (Clip k : t.clips) {
+            k.start = at;
+            at = k.end();
+        }
+    }
+
+    /**
+     * Move a clip to another track, into its order at index: it starts where the clip before it
+     * ends (or where it was, when it goes first), and the clips after it move right just enough
+     * that nothing overlaps. The track it left keeps its other clips where they were.
+     */
+    public static void moveToTrack(Track from, Track to, String clipId, int index) {
+        Clip c = from.find(clipId);
+        if (c == null) return;
+        from.clips.remove(c);
+        to.sort();
+        index = Math.max(0, Math.min(index, to.clips.size()));
+        if (index > 0) c.start = to.clips.get(index - 1).end();
+        else if (!to.clips.isEmpty()) c.start = Math.min(c.start, Math.max(0, to.clips.get(0).start - c.length));
+        long end = c.end();
+        for (int i = index; i < to.clips.size(); i++) {
+            Clip k = to.clips.get(i);
+            if (k.start >= end) break;
+            long shift = end - k.start;
+            for (int j = i; j < to.clips.size(); j++) to.clips.get(j).start += shift;
+            break;
+        }
+        to.clips.add(index, c);
+        to.sort();
+    }
+
     public static Clip clipAt(Track t, long pos) {
         Clip best = null;
         for (Clip c : t.clips) if (pos >= c.start && pos < c.end()) best = c; // later clips draw on top
