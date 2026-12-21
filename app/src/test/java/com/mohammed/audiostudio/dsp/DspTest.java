@@ -228,6 +228,62 @@ public class DspTest {
         assertTrue(diff < ref * 1e-4);
     }
 
+    /** A vowel with 120 Hz pitch; `bump` dB extra around 600 Hz makes it throaty. */
+    private static float[] vowel(int n, double bump) {
+        float[] x = new float[n];
+        java.util.Random r = new java.util.Random(8);
+        for (int h = 1; h <= 40; h++) {
+            double hz = 120 * h, db = -9 * Math.log(Math.max(1, hz / 500)) / Math.log(2) + bump * Math.exp(-sq(Math.log(hz / 600) / 0.35));
+            double a = 0.05 * Math.pow(10, db / 20), ph = r.nextDouble() * 6.28;
+            for (int i = 0; i < n; i++) x[i] += (float) (a * Math.sin(2 * Math.PI * hz * i / SR + ph));
+        }
+        return x;
+    }
+
+    @Test public void throatSoftenAtZeroChangesNothing() {
+        float[] x = vowel(SR * 2, 8);
+        float[] y = BlockFx.runArray(new ThroatSoften(SR, ThroatSoften.analyze(x, SR), 0f, true), x, Progress.NONE);
+        for (int i = 0; i < x.length; i++) assertEquals(x[i], y[i], 1e-5f);
+    }
+
+    @Test public void throatSoftenFindsAndLowersTheThroatBand() {
+        float[] x = vowel(SR * 3, 12);
+        ThroatSoften.Profile p = ThroatSoften.analyze(x, SR);
+        assertTrue("found " + p.throatHz, p.throatHz >= 500 && p.throatHz <= 800);
+        float[] y = BlockFx.runArray(ThroatSoften.create(SR, 0.5f, true, x), x, Progress.NONE);
+        double throat = 20 * Math.log10(amp(y, 600, SR, SR) / amp(x, 600, SR, SR));
+        double low = 20 * Math.log10(amp(y, 120, SR, SR) / amp(x, 120, SR, SR));
+        assertTrue("throat " + throat + " low " + low, throat - low < -2 && throat - low > -7);
+        // A steady vowel must stay steady: no pumping or roughness added at the pitch rate.
+        double lo = 1e9, hi = 0;
+        for (int i = SR; i + 2000 < 2 * SR; i += 2000) {
+            double e = Dsp.rms(java.util.Arrays.copyOfRange(y, i, i + 2000));
+            lo = Math.min(lo, e); hi = Math.max(hi, e);
+        }
+        assertTrue(hi / lo < 1.03);
+    }
+
+    @Test public void throatSoftenRoundsGlottalAttackInsideAWord() {
+        // The vowel closes for 40 ms (hamza) and comes back with a push that dies down in 25 ms.
+        float[] x = vowel(SR * 2, 4), v = x.clone();
+        int at = SR;
+        for (int i = at - 1920; i < at; i++) x[i] *= 0.03f;
+        for (int i = at; i < at + 4800; i++) x[i] *= (float) (1 + 1.8 * Math.exp(-(i - at) / 1200.0));
+        ThroatSoften.Profile p = ThroatSoften.analyze(v, SR);
+        float[] off = BlockFx.runArray(new ThroatSoften(SR, p, 0.6f, false), x, Progress.NONE);
+        float[] on = BlockFx.runArray(new ThroatSoften(SR, p, 0.6f, true), x, Progress.NONE);
+        double push = db(on, at, 800) - db(off, at, 800), after = db(on, at + 9600, 4800) - db(off, at + 9600, 4800);
+        assertTrue("push " + push + " after " + after, push < -1.5 && Math.abs(after) < 0.3);
+        // Highs of the attack keep their clarity.
+        double[] hp = Biquad.highpass(SR, 5000, 0.707);
+        double high = db(Biquad.run(on, hp), at, 800) - db(Biquad.run(off, hp), at, 800);
+        assertTrue("high " + high, high > -1.5);
+    }
+
+    private static double db(float[] x, int from, int len) {
+        return Dsp.gainToDb(Dsp.rms(java.util.Arrays.copyOfRange(x, from, from + len)));
+    }
+
     private static double sq(double v) { return v * v; }
 
     private static double amp(float[] x, double hz, int from, int len) {

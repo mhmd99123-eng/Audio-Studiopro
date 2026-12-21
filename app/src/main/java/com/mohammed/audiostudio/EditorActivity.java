@@ -47,6 +47,7 @@ import com.mohammed.audiostudio.dsp.Loudness;
 import com.mohammed.audiostudio.dsp.OfflineFx;
 import com.mohammed.audiostudio.dsp.NoiseGate;
 import com.mohammed.audiostudio.dsp.Progress;
+import com.mohammed.audiostudio.dsp.ThroatSoften;
 import com.mohammed.audiostudio.dsp.VoiceIdentity;
 import com.mohammed.audiostudio.model.Clip;
 import com.mohammed.audiostudio.model.Edits;
@@ -1128,6 +1129,7 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         items.add(new Dialogs.Item(Icons.GATE, Theme.GREEN, "بوابة الضوضاء", "تكتم الضجة الخفيفة بين الكلام", this::gateDialog));
         items.add(Dialogs.Item.header("تحسين الصوت"));
         items.add(new Dialogs.Item(Icons.MIC, Theme.ACCENT, "صوت إذاعي بضغطة", "فلتر + كمبرسر + وضوح، جاهز", this::broadcastDialog));
+        items.add(new Dialogs.Item(Icons.VOICE, Theme.ACCENT2, "تخفيف الصوت الحلقي", "يريّح النبرة اللي طالعة من الحنجرة وينعّم الهمزة", this::throatDialog));
         items.add(new Dialogs.Item(Icons.LEVEL, Theme.GREEN, "توحيد مستوى الصوت (Normalize)", "‎−16 أو ‎−14 LUFS أو ذروة ‎−1 dB", this::normalizeDialog));
         items.add(new Dialogs.Item(Icons.VOLUME, Theme.ACCENT2, "كمبرسر (Compressor)", "يقرّب الصوت العالي من الواطي", this::compressorDialog));
         items.add(new Dialogs.Item(Icons.TRACK, Theme.AMBER, "إيكولايزر (EQ)", "باس، وسط، حدّة، وقص الطنين", this::eqDialog));
@@ -1548,6 +1550,22 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         box.addView(Dialogs.note(this, "يشيل الطنين الواطي، ويوحّد قوة صوتك بكمبرسر ناعم، ويضيف وضوح للكلام. أفضل شي بعد إزالة الضوضاء."));
         showFx("صوت إذاعي", box, g, () -> stream(() -> Dynamics.broadcast(SR, amount.get() / 100f, sample)),
                 "جاري تحسين الصوت…", null);
+    }
+
+    private void throatDialog() {
+        Target g = target();
+        if (g == null) return;
+        float[] sample = probe(g);
+        LinearLayout box = box(g);
+        Dialogs.Slider strength = new Dialogs.Slider(this, "القوة", 0, 100, 100, 40, v -> Math.round(v) + "%");
+        box.addView(Dialogs.chips(this, new String[]{"خفيف", "مريح", "قوي"}, 1, i -> strength.set(i == 0 ? 20 : i == 1 ? 40 : 75)));
+        box.addView(strength.view);
+        Switch attacks = styledSwitch("نعّم ضربة الهمزة وسط الكلام", true);
+        box.addView(attacks);
+        box.addView(Dialogs.note(this, "يحلل صوتك ويلقى التردد اللي يعطيه الإحساس الحلقي، ويخفضه بهدوء بدون ما يغيّر شخصية صوتك. لو حسيت الصوت صار ضعيف نزّل القوة. الأفضل تستخدمه بعد إزالة الضوضاء وقبل «صوت إذاعي»."));
+        showFx("تخفيف الصوت الحلقي", box, g,
+                () -> stream(() -> ThroatSoften.create(SR, strength.get() / 100f, attacks.isChecked(), sample)),
+                "أريّح نبرة الصوت…", null);
     }
 
     private void compressorDialog() {
