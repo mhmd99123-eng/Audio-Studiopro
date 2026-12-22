@@ -88,13 +88,15 @@ def main():
     tap('تحديد'); swipe(620,lane,900,lane,600); shot('16_range'); say('range starts',st()); tap('حذف وسحب',wait=1.5); shot('17_ripple'); say('ripple',clips(),st())
     tap('المزيد',wait=1.5); shot('18_more'); tap('الميكسر',wait=1.5); shot('19_mixer'); tap('تم',wait=1)
     # open effects lane by tapping it, pick the clip and move it with a long press
-    full=b[3]-b[1]; free=full/den-74-50-(28+7)-7; tall=min(208,max(124,free)); fxy=T+int((74+tall+7+14)*den); xy(300,fxy); shot('20_fx_open')
+    full=b[3]-b[1]; free=full/den-74-50-(28+7)-7; tall=min(256,max(124,free)); fxy=T+int((74+tall+7+14)*den); xy(300,fxy); shot('20_fx_open')
     body=T+int((74+28+7+32+50)*den)
     c0=st(); tap('البداية'); time.sleep(.6); xy(545,T+int(23*den)); 
     sh('input','keyevent','0'); shot('21_fx_view')
-    sh('input','motionevent','DOWN','600',str(body)); time.sleep(.9); 
-    for k in range(600,860,20): sh('input','motionevent','MOVE',str(k),str(body))
-    shot('22_moving'); sh('input','motionevent','UP','860',str(body)); time.sleep(1); say('moved',c0,st())
+    sh('input','motionevent','DOWN','720',str(body)); time.sleep(.9); 
+    for k in range(720,900,20): sh('input','motionevent','MOVE',str(k),str(body))
+    shot('22_moving'); sh('input','motionevent','UP','900',str(body)); time.sleep(1); say('moved',c0,st()); shot('22a_moved')
+    L=lambda: [[(round(c['start']/SR,2),round(c['length']/SR,2)) for c in t['clips']] for t in proj()['tracks']]
+    l0=L(); e=int(540+(l0[1][0][0]+l0[1][0][1]-11.6)*1080/14); say('right edge',e); swipe(min(e+14,1060),body,min(e+14,1060)-110,body,500); say('trimmed',l0,L()); shot('22aa_trim'); tap('تم')
     vy=T+int((74+14)*den); xy(300,vy); xy(300,T+int(23*den)); tap('تقسيم',wait=1); tap('تم'); xy(700,T+int(23*den)); tap('تقسيم',wait=1); tap('تم'); say('split',clips(),st()); xy(600,T+int(23*den))
     vb=T+int((74+32+60)*den); sh('input','motionevent','DOWN','560',str(vb)); time.sleep(.9); sh('input','motionevent','MOVE','500',str(vb)); shot('22b_reorder'); sh('input','motionevent','MOVE','330',str(vb)); sh('input','motionevent','UP','330',str(vb)); time.sleep(1); say('reordered',st()); tap('تراجع')
     if find('تم'): tap('تم')

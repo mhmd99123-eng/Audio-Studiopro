@@ -193,7 +193,7 @@ public final class TimelineView extends View {
         int n = p.tracks.size();
         if (laneY.length != n) { laneY = new float[n]; laneHt = new float[n]; laneF = new float[n]; }
         float free = getHeight() - lanesTop - addH - (n - 1) * (thinH + gapH) - gapH;
-        float tall = (float) clamp(free, 124 * d, 208 * d);
+        float tall = (float) clamp(free, 124 * d, 256 * d);
         boolean moving = false;
         float k = dt <= 0 ? 0 : (float) (1 - Math.exp(-dt * 16));
         float sum = 0;
