@@ -11,7 +11,7 @@ public final class Icons {
             MORE = 8, TO_START = 9, REWIND = 10, FORWARD = 11, SPLIT = 12, DELETE = 13, WAND = 14,
             PLUS = 15, IMPORT = 16, EXPORT = 17, MIC = 18, CHECK = 19, CLOSE = 20, DUPLICATE = 21,
             VOLUME = 22, FADE = 23, GATE = 24, VOICE = 25, SETTINGS = 26, RIPPLE = 27, SILENCE = 28,
-            TRACK = 29, LEVEL = 30, JOIN = 31, SFX = 32;
+            TRACK = 29, LEVEL = 30, JOIN = 31, SFX = 32, NOTE = 33, MUTED = 34, BACK5 = 35, FWD5 = 36, SELECT = 37, FILM = 38;
 
     private static final Path path = new Path();
     private static final RectF rect = new RectF();
@@ -257,6 +257,74 @@ public final class Icons {
                 c.drawLine(cx - h * 0.75f, cy, cx + h * 0.75f, cy, p);
                 c.drawLine(cx - h * 0.75f, cy - h * 0.35f, cx - h * 0.75f, cy + h * 0.35f, p);
                 c.drawLine(cx + h * 0.75f, cy - h * 0.35f, cx + h * 0.75f, cy + h * 0.35f, p);
+                break;
+            case NOTE:
+                stroke(p);
+                c.drawCircle(cx - h * 0.42f, cy + h * 0.5f, h * 0.22f, p);
+                c.drawCircle(cx + h * 0.48f, cy + h * 0.34f, h * 0.22f, p);
+                path.moveTo(cx - h * 0.2f, cy + h * 0.5f);
+                path.lineTo(cx - h * 0.2f, cy - h * 0.5f);
+                path.lineTo(cx + h * 0.7f, cy - h * 0.68f);
+                path.lineTo(cx + h * 0.7f, cy + h * 0.34f);
+                c.drawPath(path, p);
+                break;
+            case MUTED:
+                fill(p);
+                path.moveTo(cx - h * 0.75f, cy - h * 0.25f);
+                path.lineTo(cx - h * 0.4f, cy - h * 0.25f);
+                path.lineTo(cx, cy - h * 0.6f);
+                path.lineTo(cx, cy + h * 0.6f);
+                path.lineTo(cx - h * 0.4f, cy + h * 0.25f);
+                path.lineTo(cx - h * 0.75f, cy + h * 0.25f);
+                path.close();
+                c.drawPath(path, p);
+                stroke(p);
+                c.drawLine(cx + h * 0.3f, cy - h * 0.22f, cx + h * 0.74f, cy + h * 0.22f, p);
+                c.drawLine(cx + h * 0.74f, cy - h * 0.22f, cx + h * 0.3f, cy + h * 0.22f, p);
+                break;
+            case BACK5:
+            case FWD5: {
+                stroke(p);
+                boolean back = type == BACK5;
+                float q = back ? 1 : -1, rr = h * 0.72f;
+                rect.set(cx - rr, cy - rr, cx + rr, cy + rr);
+                c.drawArc(rect, back ? -90 : -90, back ? 290 : -290, false, p);
+                path.moveTo(cx + q * h * 0.22f, cy - rr - h * 0.26f);
+                path.lineTo(cx - q * h * 0.06f, cy - rr);
+                path.lineTo(cx + q * h * 0.22f, cy - rr + h * 0.26f);
+                c.drawPath(path, p);
+                fill(p);
+                p.setTextAlign(Paint.Align.CENTER);
+                p.setTextSize(h * 0.78f);
+                p.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL));
+                c.drawText("5", cx, cy + h * 0.28f, p);
+                break;
+            }
+            case SELECT: // a part between two marks
+                stroke(p);
+                path.moveTo(cx - h * 0.35f, cy - h * 0.65f);
+                path.lineTo(cx - h * 0.68f, cy - h * 0.65f);
+                path.lineTo(cx - h * 0.68f, cy + h * 0.65f);
+                path.lineTo(cx - h * 0.35f, cy + h * 0.65f);
+                path.moveTo(cx + h * 0.35f, cy - h * 0.65f);
+                path.lineTo(cx + h * 0.68f, cy - h * 0.65f);
+                path.lineTo(cx + h * 0.68f, cy + h * 0.65f);
+                path.lineTo(cx + h * 0.35f, cy + h * 0.65f);
+                c.drawPath(path, p);
+                c.drawLine(cx - h * 0.2f, cy - h * 0.16f, cx - h * 0.2f, cy + h * 0.16f, p);
+                c.drawLine(cx, cy - h * 0.34f, cx, cy + h * 0.34f, p);
+                c.drawLine(cx + h * 0.2f, cy - h * 0.16f, cx + h * 0.2f, cy + h * 0.16f, p);
+                break;
+            case FILM:
+                stroke(p);
+                rect.set(cx - h * 0.75f, cy - h * 0.55f, cx + h * 0.75f, cy + h * 0.55f);
+                c.drawRoundRect(rect, h * 0.2f, h * 0.2f, p);
+                fill(p);
+                path.moveTo(cx - h * 0.18f, cy - h * 0.27f);
+                path.lineTo(cx + h * 0.3f, cy);
+                path.lineTo(cx - h * 0.18f, cy + h * 0.27f);
+                path.close();
+                c.drawPath(path, p);
                 break;
             case JOIN: // two pieces pushed into one
                 stroke(p);

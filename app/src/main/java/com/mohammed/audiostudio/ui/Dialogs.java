@@ -88,6 +88,81 @@ public final class Dialogs {
         return d;
     }
 
+    /** A scroll area that never gets taller than a part of the screen. */
+    private static final class LimitedScroll extends ScrollView {
+        private final int max;
+
+        LimitedScroll(Activity a, int max) {
+            super(a);
+            this.max = max;
+            setVerticalFadingEdgeEnabled(true);
+            setFadingEdgeLength(Theme.dp(a, 22));
+        }
+
+        @Override protected void onMeasure(int w, int h) {
+            super.onMeasure(w, MeasureSpec.makeMeasureSpec(max, MeasureSpec.AT_MOST));
+        }
+    }
+
+    /**
+     * A tool panel that comes up from the bottom and leaves the waveform in view.
+     * @param status small text next to the title, or null
+     * @param lead   shown at the start of the bottom row (listening buttons), or null
+     */
+    public static Dialog dock(Activity a, String title, TextView status, View content, View lead,
+                              String ok, Runnable onOk, String second, Runnable onSecond) {
+        Dialog d = new Dialog(a);
+        LinearLayout box = new LinearLayout(a);
+        box.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout head = new LinearLayout(a);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.addView(Theme.text(a, title, 18, Theme.TEXT, true));
+        if (status != null) {
+            status.setPaddingRelative(Theme.dp(a, 10), 0, 0, 0);
+            status.setSingleLine(true);
+            head.addView(status, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        } else head.addView(new View(a), new LinearLayout.LayoutParams(0, 1, 1f));
+        IconButton x = new IconButton(a, Icons.CLOSE, null).color(Theme.TEXT2).scale(0.42f);
+        x.setContentDescription("إغلاق");
+        x.setOnClickListener(v -> d.dismiss());
+        head.addView(x, new LinearLayout.LayoutParams(Theme.dp(a, 42), Theme.dp(a, 42)));
+        box.addView(head);
+        ScrollView sv = new LimitedScroll(a, Math.round(a.getResources().getDisplayMetrics().heightPixels * 0.37f));
+        sv.addView(content);
+        box.addView(sv);
+        LinearLayout foot = new LinearLayout(a);
+        foot.setOrientation(LinearLayout.HORIZONTAL);
+        foot.setGravity(Gravity.CENTER_VERTICAL);
+        foot.setPadding(0, Theme.dp(a, 14), 0, 0);
+        if (lead != null) foot.addView(lead);
+        if (second != null) {
+            TextView s = pill(a, second, false, onSecond);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, Theme.dp(a, 48));
+            foot.addView(s, lp);
+        }
+        if (ok != null) {
+            TextView o = pill(a, ok, true, () -> { d.dismiss(); if (onOk != null) onOk.run(); });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, Theme.dp(a, 48), 1f);
+            if (lead != null || second != null) lp.setMarginStart(Theme.dp(a, 10));
+            foot.addView(o, lp);
+        }
+        box.addView(foot);
+        showSheet(a, d, null, box, false);
+        Window w = d.getWindow();
+        if (w != null) w.setDimAmount(0.18f);
+        return d;
+    }
+
+    /** A fully round button for the bottom of a docked panel. */
+    public static TextView pill(Activity a, String label, boolean primary, Runnable onClick) {
+        TextView b = button(a, label, primary, onClick);
+        b.setSingleLine(true);
+        b.setPadding(Theme.dp(a, 20), 0, Theme.dp(a, 20), 0);
+        b.setBackground(Theme.pressable(Theme.rounded(primary ? Theme.ACCENT : Theme.SURFACE2, Theme.dpf(a, 24)), Theme.dpf(a, 24)));
+        return b;
+    }
+
     public static TextView button(Activity a, String label, boolean primary, Runnable onClick) {
         TextView b = Theme.text(a, label, 15, primary ? Color.WHITE : Theme.TEXT, true);
         b.setGravity(Gravity.CENTER);
@@ -261,7 +336,7 @@ public final class Dialogs {
         card.setPadding(pad, Theme.dp(a, 10), pad, Theme.dp(a, 22));
         android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
         bg.setColor(Theme.SURFACE);
-        float rr = Theme.dpf(a, 24);
+        float rr = Theme.dpf(a, 28);
         bg.setCornerRadii(new float[]{rr, rr, rr, rr, 0, 0, 0, 0});
         card.setBackground(bg);
         View grab = new View(a);
@@ -284,6 +359,7 @@ public final class Dialogs {
             w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
             w.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT);
             w.setGravity(Gravity.BOTTOM);
+            w.setNavigationBarColor(Theme.SURFACE);
             w.setDimAmount(0.55f);
             w.setWindowAnimations(0);
         }

@@ -5,7 +5,6 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
 import android.graphics.Color;
-import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.view.View;
@@ -25,6 +24,7 @@ import com.mohammed.audiostudio.ui.Dialogs;
 import com.mohammed.audiostudio.ui.IconButton;
 import com.mohammed.audiostudio.ui.Icons;
 import com.mohammed.audiostudio.ui.Theme;
+import com.mohammed.audiostudio.ui.WaveThumb;
 
 import java.io.File;
 import java.text.SimpleDateFormat;
@@ -42,7 +42,8 @@ public final class MainActivity extends Activity {
     private final java.util.LinkedHashSet<String> picked = new java.util.LinkedHashSet<>();
     private boolean picking;
     private LinearLayout pickBar;
-    private TextView pickCount;
+    private TextView pickCount, count;
+    private final java.util.concurrent.ExecutorService thumbs = java.util.concurrent.Executors.newSingleThreadExecutor();
 
     @Override
     protected void onCreate(Bundle b) {
@@ -64,27 +65,34 @@ public final class MainActivity extends Activity {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
         int pad = Theme.dp(this, 20);
-        root.setPadding(pad, Theme.dp(this, 28), pad, pad);
+        root.setPadding(pad, Theme.dp(this, 22), pad, pad);
         scroll.addView(root);
 
-        root.addView(Theme.text(this, "أوديو ستوديو", 28, Theme.TEXT, true));
-        TextView sub = Theme.text(this, "سجّل، عدّل، نظّف الصوت، وغيّر هويته", 14, Theme.TEXT2, false);
-        sub.setPadding(0, Theme.dp(this, 2), 0, Theme.dp(this, 20));
-        root.addView(sub);
+        root.addView(Theme.text(this, "أوديو ستوديو", 26, Theme.TEXT, true));
+        View gap0 = new View(this);
+        root.addView(gap0, new LinearLayout.LayoutParams(1, Theme.dp(this, 18)));
 
         crashBanner(root);
 
         root.addView(newButton());
-        View gap = new View(this);
-        root.addView(gap, new LinearLayout.LayoutParams(1, Theme.dp(this, 10)));
-        root.addView(beatButton());
-        View gap2 = new View(this);
-        root.addView(gap2, new LinearLayout.LayoutParams(1, Theme.dp(this, 10)));
-        root.addView(mediaButton());
+        LinearLayout pair = new LinearLayout(this);
+        pair.setOrientation(LinearLayout.HORIZONTAL);
+        View beat = tile(Icons.NOTE, "سجّل على إيقاع", () -> startActivity(new Intent(this, BeatsActivity.class)));
+        View media = tile(Icons.FILM, "صوت أو فيديو", this::mediaSheet);
+        LinearLayout.LayoutParams l1 = new LinearLayout.LayoutParams(0, Theme.dp(this, 64), 1f), l2 = new LinearLayout.LayoutParams(0, Theme.dp(this, 64), 1f);
+        l2.setMarginStart(Theme.dp(this, 10));
+        pair.addView(beat, l1);
+        pair.addView(media, l2);
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        plp.topMargin = Theme.dp(this, 10);
+        root.addView(pair, plp);
 
-
-        TextView sec = Theme.text(this, "مشاريعك", 16, Theme.TEXT2, true);
-        sec.setPadding(0, Theme.dp(this, 26), 0, Theme.dp(this, 10));
+        LinearLayout sec = new LinearLayout(this);
+        sec.setOrientation(LinearLayout.HORIZONTAL);
+        sec.setPadding(Theme.dp(this, 2), Theme.dp(this, 28), Theme.dp(this, 2), Theme.dp(this, 12));
+        sec.addView(Theme.text(this, "مشاريعك", 18, Theme.TEXT, true), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        count = Theme.text(this, "", 14, Theme.TEXT3, false);
+        sec.addView(count);
         root.addView(sec);
 
         list = new LinearLayout(this);
@@ -119,30 +127,30 @@ public final class MainActivity extends Activity {
         MediaOpen.createProject(this, store, MediaOpen.urisFromResult(data), this::open);
     }
 
-    private View mediaButton() {
+    private void mediaSheet() {
+        List<Dialogs.Item> items = new ArrayList<>();
+        items.add(new Dialogs.Item(Icons.FILM, Theme.ACCENT2, "من الاستديو", "اختر فيديو، ونعدّل صوته ويرجع فيه", () -> MediaOpen.pickFromGallery(this)));
+        items.add(new Dialogs.Item(Icons.IMPORT, Theme.ACCENT2, "من الملفات", "صوت أو فيديو، ملف أو أكثر", () -> MediaOpen.pickFromFiles(this)));
+        Dialogs.sheet(this, "تعديل صوت أو فيديو", items);
+    }
+
+    /** A small card with an icon and a name. */
+    private View tile(int icon, String label, Runnable click) {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.HORIZONTAL);
         card.setGravity(Gravity.CENTER_VERTICAL);
-        int p = Theme.dp(this, 16);
-        card.setPadding(p, p, p, p);
-        GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TR_BL, new int[]{0xFFF0A23B, 0xFFC2410C});
-        g.setCornerRadius(Theme.dpf(this, 22));
-        card.setBackground(g);
-        IconButton ic = new IconButton(this, Icons.IMPORT, null).color(Color.WHITE).background(0x33FFFFFF).scale(0.5f);
+        card.setPadding(Theme.dp(this, 12), 0, Theme.dp(this, 8), 0);
+        card.setPaddingRelative(Theme.dp(this, 14), 0, Theme.dp(this, 8), 0);
+        card.setBackground(Theme.pressable(Theme.rounded(Theme.SURFACE, Theme.dpf(this, 22)), Theme.dpf(this, 22)));
+        IconButton ic = new IconButton(this, icon, null).color(Theme.ACCENT2).scale(0.9f);
         ic.setClickable(false);
-        card.addView(ic, new LinearLayout.LayoutParams(Theme.dp(this, 52), Theme.dp(this, 52)));
-        LinearLayout texts = new LinearLayout(this);
-        texts.setOrientation(LinearLayout.VERTICAL);
-        texts.setPadding(Theme.dp(this, 14), 0, 0, 0);
-        texts.addView(Theme.text(this, "تعديل صوت أو فيديو", 19, Color.WHITE, true));
-        texts.addView(Theme.text(this, "من الاستديو أو الملفات، والفيديو يرجع بالصوت الجديد", 13, 0xCCFFFFFF, false));
-        card.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        card.setOnClickListener(v -> {
-            List<Dialogs.Item> items = new ArrayList<>();
-            items.add(new Dialogs.Item(Icons.PLAY, Theme.AMBER, "من الاستديو", "اختر فيديو، وناخذ صوته للتعديل", () -> MediaOpen.pickFromGallery(this)));
-            items.add(new Dialogs.Item(Icons.IMPORT, Theme.ACCENT2, "من الملفات", "صوت أو فيديو، ملف أو أكثر", () -> MediaOpen.pickFromFiles(this)));
-            Dialogs.sheet(this, "تعديل صوت أو فيديو", items);
-        });
+        ic.setFocusable(false);
+        card.addView(ic, new LinearLayout.LayoutParams(Theme.dp(this, 24), Theme.dp(this, 24)));
+        TextView t = Theme.text(this, label, 15, Theme.TEXT, true);
+        t.setSingleLine(true);
+        t.setPaddingRelative(Theme.dp(this, 10), 0, 0, 0);
+        card.addView(t);
+        card.setOnClickListener(v -> click.run());
         return card;
     }
 
@@ -157,50 +165,41 @@ public final class MainActivity extends Activity {
     protected void onDestroy() {
         super.onDestroy();
         beats.sources().shutdown();
+        thumbs.shutdownNow();
     }
 
-    private View beatButton() {
-        LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.HORIZONTAL);
-        card.setGravity(Gravity.CENTER_VERTICAL);
-        int p = Theme.dp(this, 16);
-        card.setPadding(p, p, p, p);
-        GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TR_BL, new int[]{0xFF1FB6D0, 0xFF0E7490});
-        g.setCornerRadius(Theme.dpf(this, 22));
-        card.setBackground(g);
-        IconButton ic = new IconButton(this, Icons.VOICE, null).color(Color.WHITE).background(0x33FFFFFF).scale(0.5f);
-        ic.setClickable(false);
-        card.addView(ic, new LinearLayout.LayoutParams(Theme.dp(this, 52), Theme.dp(this, 52)));
-        LinearLayout texts = new LinearLayout(this);
-        texts.setOrientation(LinearLayout.VERTICAL);
-        texts.setPadding(Theme.dp(this, 14), 0, 0, 0);
-        texts.addView(Theme.text(this, "تسجيل على إيقاع", 19, Color.WHITE, true));
-        texts.addView(Theme.text(this, "مكتبة الإيقاعات: اسمع، اختر، وسجّل عليها", 13, 0xCCFFFFFF, false));
-        card.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        card.setOnClickListener(v -> startActivity(new Intent(this, BeatsActivity.class)));
-        return card;
-    }
-
+    /** The one big thing on this screen. */
     private View newButton() {
         LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.HORIZONTAL);
-        card.setGravity(Gravity.CENTER_VERTICAL);
-        int p = Theme.dp(this, 18);
-        card.setPadding(p, p, p, p);
-        GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TR_BL, new int[]{0xFF8B6CFF, 0xFF5B3DF0});
-        g.setCornerRadius(Theme.dpf(this, 22));
-        card.setBackground(g);
-        IconButton mic = new IconButton(this, Icons.MIC, null).color(Color.WHITE).background(0x33FFFFFF).scale(0.5f);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setGravity(Gravity.CENTER_HORIZONTAL);
+        card.setPadding(0, Theme.dp(this, 26), 0, Theme.dp(this, 20));
+        card.setBackground(Theme.pressable(Theme.rounded(Theme.SURFACE, Theme.dpf(this, 30)), Theme.dpf(this, 30)));
+        android.widget.FrameLayout ring = new android.widget.FrameLayout(this);
+        ring.setBackground(Theme.rounded(Theme.alpha(Theme.ACCENT, 0.18f), Theme.dpf(this, 60)));
+        IconButton mic = new IconButton(this, Icons.MIC, null).color(Color.WHITE).background(Theme.ACCENT).scale(0.42f);
         mic.setClickable(false);
-        card.addView(mic, new LinearLayout.LayoutParams(Theme.dp(this, 56), Theme.dp(this, 56)));
-        LinearLayout texts = new LinearLayout(this);
-        texts.setOrientation(LinearLayout.VERTICAL);
-        texts.setPadding(Theme.dp(this, 14), 0, 0, 0);
-        texts.addView(Theme.text(this, "تسجيل جديد", 20, Color.WHITE, true));
-        texts.addView(Theme.text(this, "مشروع جديد يبدأ بمسار للمايك", 13, 0xCCFFFFFF, false));
-        card.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        mic.setFocusable(false);
+        ring.addView(mic, new android.widget.FrameLayout.LayoutParams(Theme.dp(this, 98), Theme.dp(this, 98), Gravity.CENTER));
+        card.addView(ring, new LinearLayout.LayoutParams(Theme.dp(this, 118), Theme.dp(this, 118)));
+        TextView t = Theme.text(this, "تسجيل جديد", 19, Theme.TEXT, true);
+        t.setPadding(0, Theme.dp(this, 14), 0, 0);
+        card.addView(t, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         card.setOnClickListener(v -> createProject());
         return card;
+    }
+
+    /** "اليوم 23:10", "أمس 09:00" or the day and month. */
+    private static String when(long time) {
+        java.util.Calendar a = java.util.Calendar.getInstance(), n = java.util.Calendar.getInstance();
+        a.setTimeInMillis(time);
+        String clock = new SimpleDateFormat("HH:mm", Locale.US).format(new Date(time));
+        boolean year = a.get(java.util.Calendar.YEAR) == n.get(java.util.Calendar.YEAR);
+        if (year && a.get(java.util.Calendar.DAY_OF_YEAR) == n.get(java.util.Calendar.DAY_OF_YEAR)) return "اليوم " + clock;
+        n.add(java.util.Calendar.DAY_OF_YEAR, -1);
+        if (a.get(java.util.Calendar.YEAR) == n.get(java.util.Calendar.YEAR)
+                && a.get(java.util.Calendar.DAY_OF_YEAR) == n.get(java.util.Calendar.DAY_OF_YEAR)) return "أمس " + clock;
+        return new SimpleDateFormat(year ? "d MMMM" : "d MMMM yyyy", Locale.forLanguageTag("ar-u-nu-latn")).format(new Date(time));
     }
 
     private void createProject() {
@@ -241,38 +240,52 @@ public final class MainActivity extends Activity {
             list.addView(rec, lp);
         }
         List<Project> projects = store.list();
+        count.setText(projects.isEmpty() ? "" : String.valueOf(projects.size()));
         if (projects.isEmpty()) {
-            TextView t = Theme.text(this, "ما عندك مشاريع للحين. اضغط «تسجيل جديد» وابدأ.", 14, Theme.TEXT3, false);
+            TextView t = Theme.text(this, "أول تسجيل لك بيطلع هنا.", 14, Theme.TEXT3, false);
             t.setPadding(0, Theme.dp(this, 10), 0, 0);
             list.addView(t);
             return;
         }
-        SimpleDateFormat df = new SimpleDateFormat("d MMM، HH:mm", new Locale("ar"));
+        File shared = BeatStore.dir(this);
         for (Project p : projects) {
             LinearLayout card = new LinearLayout(this);
-            card.setOrientation(LinearLayout.HORIZONTAL);
-            card.setGravity(Gravity.CENTER_VERTICAL);
-            int pad = Theme.dp(this, 14);
-            card.setPadding(pad, pad, pad, pad);
-            card.setBackground(Theme.rounded(Theme.SURFACE, Theme.dpf(this, 18)));
-            boolean on = picked.contains(p.id);
-            if (picking && on) card.setBackground(Theme.outlined(Theme.alpha(Theme.ACCENT, 0.16f), Theme.ACCENT, Theme.dpf(this, 18), Theme.dp(this, 2)));
-            IconButton ic = picking
-                    ? new IconButton(this, on ? Icons.CHECK : Icons.VOICE, null).color(on ? Color.WHITE : Theme.TEXT3)
-                            .background(on ? Theme.ACCENT : Theme.alpha(Theme.TEXT3, 0.14f)).scale(0.5f)
-                    : new IconButton(this, Icons.VOICE, null).color(Theme.ACCENT2).background(Theme.alpha(Theme.ACCENT2, 0.14f)).scale(0.5f);
-            ic.setClickable(false);
-            card.addView(ic, new LinearLayout.LayoutParams(Theme.dp(this, 46), Theme.dp(this, 46)));
-            LinearLayout texts = new LinearLayout(this);
-            texts.setOrientation(LinearLayout.VERTICAL);
-            texts.setPadding(Theme.dp(this, 12), 0, 0, 0);
-            texts.addView(Theme.text(this, p.name, 16, Theme.TEXT, true));
-            String meta = (p.isVideo() ? "🎬 فيديو  •  " : "") + Theme.duration(p.duration(), p.sampleRate) + "  •  " + p.tracks.size() + " مسار  •  " + df.format(new Date(p.modified));
-            texts.addView(Theme.text(this, meta, 12.5f, Theme.TEXT2, false));
-            card.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-            IconButton more = new IconButton(this, Icons.MORE, null).color(Theme.TEXT2).scale(0.45f);
-            more.setOnClickListener(v -> projectMenu(p));
-            if (!picking) card.addView(more, new LinearLayout.LayoutParams(Theme.dp(this, 40), Theme.dp(this, 40)));
+            card.setOrientation(LinearLayout.VERTICAL);
+            float rad = Theme.dpf(this, 22);
+            card.setPaddingRelative(Theme.dp(this, 16), Theme.dp(this, 8), Theme.dp(this, 8), Theme.dp(this, 14));
+            boolean on = picking && picked.contains(p.id);
+            card.setBackground(Theme.pressable(on ? Theme.outlined(Theme.alpha(Theme.ACCENT, 0.16f), Theme.ACCENT, rad, Theme.dp(this, 2))
+                    : Theme.rounded(Theme.SURFACE, rad), rad));
+            LinearLayout head = new LinearLayout(this);
+            head.setOrientation(LinearLayout.HORIZONTAL);
+            head.setGravity(Gravity.CENTER_VERTICAL);
+            TextView name = Theme.text(this, p.name, 16, Theme.TEXT, true);
+            name.setSingleLine(true);
+            name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            head.addView(name, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            IconButton side = picking
+                    ? new IconButton(this, on ? Icons.CHECK : Icons.PLUS, null).color(on ? Color.WHITE : Theme.TEXT3).background(on ? Theme.ACCENT : Theme.SURFACE2).scale(0.42f)
+                    : new IconButton(this, Icons.MORE, null).color(Theme.TEXT2).scale(0.46f);
+            if (picking) { side.setClickable(false); side.setFocusable(false); }
+            else { side.setContentDescription("خيارات " + p.name); side.setOnClickListener(v -> projectMenu(p)); }
+            head.addView(side, new LinearLayout.LayoutParams(Theme.dp(this, 42), Theme.dp(this, 42)));
+            card.addView(head);
+            WaveThumb wave = new WaveThumb(this);
+            LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Theme.dp(this, 34));
+            wlp.setMarginEnd(Theme.dp(this, 8));
+            wlp.topMargin = Theme.dp(this, 2);
+            card.addView(wave, wlp);
+            float[] ready = com.mohammed.audiostudio.audio.Thumbs.cached(p);
+            if (ready != null) wave.set(ready);
+            else thumbs.execute(() -> {
+                float[] v = com.mohammed.audiostudio.audio.Thumbs.make(p, store.sourcesDir(p.id), shared, WaveThumb.BARS);
+                runOnUiThread(() -> wave.set(v));
+            });
+            String meta = (p.isVideo() ? "فيديو  •  " : p.beatMode ? "على إيقاع  •  " : "")
+                    + (p.duration() == 0 ? "فاضي" : Theme.duration(p.duration(), p.sampleRate)) + "  •  " + when(p.modified);
+            TextView m = Theme.text(this, meta, 12.5f, Theme.TEXT2, false);
+            m.setPadding(0, Theme.dp(this, 8), 0, 0);
+            card.addView(m);
             card.setOnClickListener(v -> { if (picking) togglePick(p); else open(p.id); });
             card.setOnLongClickListener(v -> { togglePick(p); return true; });
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -361,6 +374,7 @@ public final class MainActivity extends Activity {
 
     private void projectMenu(Project p) {
         List<Dialogs.Item> items = new ArrayList<>();
+        items.add(new Dialogs.Item(Icons.CHECK, Theme.ACCENT2, "تحديد", "عشان تحذف أكثر من مشروع", () -> togglePick(p)));
         items.add(new Dialogs.Item(Icons.TRACK, Theme.ACCENT2, "إعادة تسمية", null, () ->
                 Dialogs.input(this, "اسم المشروع", p.name, name -> {
                     p.name = name;
