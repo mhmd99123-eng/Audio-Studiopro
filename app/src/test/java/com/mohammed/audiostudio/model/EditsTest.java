@@ -122,4 +122,68 @@ public class EditsTest {
         assertEquals(3000, to.clips.get(2).start);   // b pushed right just enough
         assertEquals(8500, to.clips.get(3).start);   // and what follows keeps its spacing
     }
+
+    @Test public void spanAndGapsOfPieces() {
+        Track t = new Track();
+        t.clips.add(clip("a", 1000, 500));
+        t.clips.add(clip("b", 2000, 700));
+        t.clips.add(clip("c", 2700, 300));
+        assertEquals(3, Edits.countIn(t, 0, Long.MAX_VALUE));
+        assertEquals(1000, Edits.spanOf(t, 0, Long.MAX_VALUE)[0]);
+        assertEquals(3000, Edits.spanOf(t, 0, Long.MAX_VALUE)[1]);
+        assertEquals(500, Edits.gapsIn(t, 0, Long.MAX_VALUE));
+        assertEquals(2, Edits.countIn(t, 1600, 2800));
+        assertNull(Edits.spanOf(t, 0, 900));
+    }
+
+    @Test public void closeGapsPullsLaterClipsToo() {
+        Track t = new Track();
+        t.clips.add(clip("a", 1000, 500));
+        t.clips.add(clip("b", 2000, 700));
+        t.clips.add(clip("c", 3000, 100));
+        t.clips.add(clip("d", 9000, 100));       // outside: moves along, keeps its own distance
+        assertEquals(800, Edits.closeGaps(t, 1000, 3100));
+        assertEquals(1500, t.clips.get(1).start);
+        assertEquals(2200, t.clips.get(2).start);
+        assertEquals(8200, t.clips.get(3).start);
+        assertEquals(0, Edits.gapsIn(t, 1000, 2300));
+    }
+
+    @Test public void effectsFollowTheVoiceAfterCuts() {
+        Project p = new Project();
+        Track voice = p.addTrack("voice"), music = p.addTrack("music");
+        Clip m = clip("m", 5000, 100);
+        music.clips.add(m);
+        Track fx = Edits.sfxTrackFor(p, 6000, 100);
+        assertTrue(fx.sfx);
+        Clip before = clip("x", 500, 50), inside = clip("y", 2500, 50), after = clip("z", 6000, 50);
+        fx.clips.add(before); fx.clips.add(inside); fx.clips.add(after);
+        java.util.List<long[]> cuts = new java.util.ArrayList<>();
+        cuts.add(new long[]{2000, 3000});
+        cuts.add(new long[]{4000, 4500});
+        Edits.followCuts(p, voice, cuts);
+        assertEquals(500, before.start);
+        assertEquals(2000, inside.start);
+        assertEquals(4500, after.start);
+        assertEquals(5000, m.start);
+    }
+
+    @Test public void effectsNeverCoverEachOther() {
+        Project p = new Project();
+        p.addTrack("voice");
+        Track a = Edits.sfxTrackFor(p, 1000, 500);
+        a.clips.add(clip("x", 1000, 500));
+        assertTrue(a == Edits.sfxTrackFor(p, 1500, 500));   // free right after
+        Track b = Edits.sfxTrackFor(p, 1200, 500);
+        assertTrue(a != b);
+        assertEquals(3, p.tracks.size());
+    }
+
+    @Test public void effectsTrackIsRemembered() throws Exception {
+        Project p = Project.create("x");
+        Edits.sfxTrackFor(p, 0, 10);
+        Project q = Project.fromJson(p.toJson());
+        assertTrue(q.tracks.get(1).sfx);
+        assertTrue(!q.tracks.get(0).sfx);
+    }
 }

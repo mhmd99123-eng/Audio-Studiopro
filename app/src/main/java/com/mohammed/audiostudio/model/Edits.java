@@ -177,7 +177,86 @@ public final class Edits {
         return placed;
     }
 
-    /** Clip under a timeline position on a track, or null. */
+    // ------------------------------------------------------------------ joining pieces
+
+    /** Clips of the track that touch [a, b). */
+    public static int countIn(Track t, long a, long b) {
+        int n = 0;
+        for (Clip c : t.clips) if (c.end() > a && c.start < b) n++;
+        return n;
+    }
+
+    /** From the start of the first to the end of the last clip that touches [a, b), or null. */
+    public static long[] spanOf(Track t, long a, long b) {
+        long lo = Long.MAX_VALUE, hi = Long.MIN_VALUE;
+        for (Clip c : t.clips) {
+            if (c.end() <= a || c.start >= b) continue;
+            lo = Math.min(lo, c.start);
+            hi = Math.max(hi, c.end());
+        }
+        return hi > lo ? new long[]{lo, hi} : null;
+    }
+
+    /** Total empty time between the clips inside [a, b). */
+    public static long gapsIn(Track t, long a, long b) {
+        t.sort();
+        long at = -1, gaps = 0;
+        for (Clip c : t.clips) {
+            if (c.end() <= a || c.start >= b) continue;
+            if (at >= 0 && c.start > at) gaps += c.start - at;
+            at = Math.max(at, c.end());
+        }
+        return gaps;
+    }
+
+    /** Pull the clips inside [a, b) together so no empty time is left; later clips follow. Returns the time removed. */
+    public static long closeGaps(Track t, long a, long b) {
+        t.sort();
+        long at = -1, removed = 0;
+        for (Clip c : t.clips) {
+            if (c.end() <= a) continue;
+            boolean inside = c.start < b;
+            long s = c.start - removed;
+            if (inside && at >= 0 && s > at) { removed += s - at; s = at; }
+            c.start = s;
+            if (inside) at = Math.max(at, c.end());
+        }
+        t.sort();
+        return removed;
+    }
+
+    /** Where a moment lands after the cuts [from, to) (sorted, not overlapping) were taken out. */
+    public static long afterCuts(long pos, List<long[]> cuts) {
+        long shift = 0;
+        for (long[] c : cuts) {
+            if (pos <= c[0]) break;
+            shift += Math.min(pos, c[1]) - c[0];
+        }
+        return pos - shift;
+    }
+
+    /** Sound effects stay on the words they were put on when pauses are taken out of the voice. */
+    public static void followCuts(Project p, Track voice, List<long[]> cuts) {
+        for (Track t : p.tracks) {
+            if (!t.sfx || t == voice) continue;
+            for (Clip c : t.clips) c.start = afterCuts(c.start, cuts);
+            t.sort();
+        }
+    }
+
+    /** An effects track that is free in [pos, pos + len), made when there is none. */
+    public static Track sfxTrackFor(Project p, long pos, long len) {
+        int n = 0;
+        for (Track t : p.tracks) {
+            if (!t.sfx) continue;
+            n++;
+            if (countIn(t, pos, pos + len) == 0) return t;
+        }
+        Track t = p.addTrack(n == 0 ? "مؤثرات" : "مؤثرات " + (n + 1));
+        t.sfx = true;
+        return t;
+    }
+
     /**
      * Put a clip at another place in its track's order (0 = first), CapCut style: afterwards all
      * the clips sit back to back, starting where the first clip started.
@@ -220,6 +299,7 @@ public final class Edits {
         to.sort();
     }
 
+    /** Clip under a timeline position on a track, or null. */
     public static Clip clipAt(Track t, long pos) {
         Clip best = null;
         for (Clip c : t.clips) if (pos >= c.start && pos < c.end()) best = c; // later clips draw on top

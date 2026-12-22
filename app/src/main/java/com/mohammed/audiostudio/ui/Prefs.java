@@ -53,6 +53,11 @@ public final class Prefs {
 
     public void chain(String json) { sp.edit().putString("chain", json).apply(); }
 
+    /** After removing pauses, leave one clip instead of many pieces. */
+    public boolean silenceJoin() { return sp.getBoolean("silenceJoin", true); }
+
+    public void silenceJoin(boolean v) { sp.edit().putBoolean("silenceJoin", v).apply(); }
+
     public boolean exportWav() { return sp.getBoolean("exportWav", false); }
 
     public void exportWav(boolean v) { sp.edit().putBoolean("exportWav", v).apply(); }

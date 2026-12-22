@@ -32,9 +32,19 @@ public final class Mixer {
             if (t.mute || (anySolo && !t.solo)) continue;
             if (excludeTrackId != null && excludeTrackId.equals(t.id)) continue;
             if (t.duck) { anyDuck = true; continue; }
+            if (t.sfx) continue;
             addTrack(t, pos, out, n, Dsp.dbToGain(t.gainDb));
         }
-        if (!anyDuck) return;
+        if (anyDuck) addDucked(tracks, pos, out, n, excludeTrackId, anySolo);
+        // Sound effects come last: only the voice turns the music down, not a click or a whoosh.
+        for (Track t : tracks) {
+            if (!t.sfx || t.duck || t.mute || (anySolo && !t.solo)) continue;
+            if (excludeTrackId != null && excludeTrackId.equals(t.id)) continue;
+            addTrack(t, pos, out, n, Dsp.dbToGain(t.gainDb));
+        }
+    }
+
+    private void addDucked(List<Track> tracks, long pos, float[] out, int n, String excludeTrackId, boolean anySolo) {
         if (duckBuf.length < n) duckBuf = new float[n];
         // Voice activity from what is already in the mix.
         float[] act = new float[n];

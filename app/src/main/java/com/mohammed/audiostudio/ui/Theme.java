@@ -53,6 +53,12 @@ public final class Theme {
         return d;
     }
 
+    /** The same background with a soft ripple when pressed. */
+    public static android.graphics.drawable.Drawable pressable(android.graphics.drawable.Drawable d, float radiusPx) {
+        return new android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(alpha(TEXT, 0.18f)), d, rounded(Color.WHITE, radiusPx));
+    }
+
     public static TextView text(Context c, String s, float sp, int color, boolean bold) {
         TextView t = new TextView(c);
         t.setText(s);

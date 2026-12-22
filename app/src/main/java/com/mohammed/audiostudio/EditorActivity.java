@@ -28,6 +28,7 @@ import com.mohammed.audiostudio.audio.FxRunner;
 import com.mohammed.audiostudio.audio.Importer;
 import com.mohammed.audiostudio.audio.PreviewPlayer;
 import com.mohammed.audiostudio.audio.ProjectStore;
+import com.mohammed.audiostudio.audio.SfxStore;
 import com.mohammed.audiostudio.audio.Sources;
 import com.mohammed.audiostudio.dsp.BlockFx;
 import com.mohammed.audiostudio.audio.Calibrator;
@@ -74,7 +75,7 @@ import java.util.function.Supplier;
 
 /** The editor: record, play, edit and process a project. */
 public final class EditorActivity extends Activity implements TimelineView.Host, AudioEngine.Listener {
-    private static final int REQ_MIC = 1, REQ_IMPORT = 2;
+    private static final int REQ_MIC = 1, REQ_IMPORT = 2, REQ_SFX = 3;
     private static final int SR = Project.SAMPLE_RATE;
 
     private ProjectStore store;
@@ -94,16 +95,19 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
     private IconButton micIcon;
     private LevelMeter meter;
     private IconButton playBtn, recBtn, undoBtn, redoBtn;
-    private IconButton selectBtn, pasteBtn, beatBtn;
-    private LinearLayout selBar;
-    private View selBarBox;
-    private View clipBarBox;
-    private TextView clipBarInfo;
+    private IconButton selectBtn, pasteBtn, beatBtn, joinBtn, clipJoinBtn;
+    /** The three bottom bars share one place of a fixed height, so the timeline never jumps. */
+    private View mainBar, clipBar, rangeBar, shownBar;
+    private View snack;
+    private TextView snackText;
+    private SfxStore sfx;
+    private int sfxTab, toolsTab;
     private long lastNudge;
     private String lastNudgeClip;
     private long playUntil = -1;
     private boolean resumeAfterScrub;
-    private IconButton splitBtn, deleteBtn, rippleBtn, dupBtn, fadeBtn, gainBtn;
+    private final List<View> editButtons = new ArrayList<>();
+    private IconButton splitBtn;
     private boolean pendingRecord;
     private boolean latencyHinted;
     private boolean ticking;
@@ -115,6 +119,7 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         super.onCreate(b);
         store = new ProjectStore(getFilesDir());
         prefs = new Prefs(this);
+        sfx = new SfxStore(this);
         String id = getIntent().getStringExtra("id");
         session = id == null ? null : Session.open(this, id);
         if (session == null) { finish(); return; }
@@ -165,6 +170,7 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        if (sfx != null) sfx.shutdown();
         if (session == null) return;
         AudioManager am = getSystemService(AudioManager.class);
         if (am != null) am.unregisterAudioDeviceCallback(deviceCallback);
@@ -210,6 +216,7 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         int tp = Theme.dp(this, 6);
         top.setPadding(tp, tp, tp, tp);
         IconButton back = new IconButton(this, Icons.BACK, null).scale(0.42f);
+        back.setContentDescription("رجوع");
         back.setOnClickListener(v -> onBackPressed());
         top.addView(back, sq(44));
         title = Theme.text(this, project.name, 17, Theme.TEXT, true);
@@ -223,12 +230,15 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         }));
         top.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         undoBtn = new IconButton(this, Icons.UNDO, null).scale(0.45f);
+        undoBtn.setContentDescription("تراجع");
         undoBtn.setOnClickListener(v -> undo());
         top.addView(undoBtn, sq(44));
         redoBtn = new IconButton(this, Icons.REDO, null).scale(0.45f);
+        redoBtn.setContentDescription("إعادة");
         redoBtn.setOnClickListener(v -> redo());
         top.addView(redoBtn, sq(44));
         IconButton export = new IconButton(this, Icons.EXPORT, null).scale(0.45f).color(Theme.ACCENT2);
+        export.setContentDescription("تصدير");
         export.setOnClickListener(v -> exportDialog());
         top.addView(export, sq(44));
         root.addView(top);
@@ -283,76 +293,25 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         tlBox.addView(countdown, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         root.addView(tlBox, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        // Edit bar
-        HorizontalScrollView hs = new HorizontalScrollView(this);
-        hs.setHorizontalScrollBarEnabled(false);
-        hs.setBackgroundColor(Theme.SURFACE);
-        LinearLayout bar = new LinearLayout(this);
-        bar.setOrientation(LinearLayout.HORIZONTAL);
-        bar.setPadding(Theme.dp(this, 4), Theme.dp(this, 6), Theme.dp(this, 4), Theme.dp(this, 2));
-        bar.addView(tool(Icons.WAND, "أدوات", Theme.ACCENT, this::toolsSheet));
-        bar.addView(tool(Icons.GATE, "الضوضاء", Theme.AMBER, this::noisePrintDialog));
-        selectBtn = tool(Icons.SILENCE, "تحديد", Theme.TEXT, this::toggleSelectMode);
-        bar.addView(selectBtn);
-        splitBtn = tool(Icons.SPLIT, "تقسيم", Theme.TEXT, this::split);
-        bar.addView(splitBtn);
-        deleteBtn = tool(Icons.DELETE, "حذف", Theme.TEXT, this::delete);
-        bar.addView(deleteBtn);
-        rippleBtn = tool(Icons.RIPPLE, "حذف وسحب", Theme.TEXT, this::rippleDelete);
-        bar.addView(rippleBtn);
-        dupBtn = tool(Icons.DUPLICATE, "تكرار", Theme.TEXT, this::duplicate);
-        bar.addView(dupBtn);
-        pasteBtn = tool(Icons.IMPORT, "لصق", Theme.TEXT, this::paste);
-        bar.addView(pasteBtn);
-        fadeBtn = tool(Icons.FADE, "تلاشي", Theme.TEXT, this::fadeDialog);
-        bar.addView(fadeBtn);
-        gainBtn = tool(Icons.VOLUME, "مستوى", Theme.TEXT, this::gainDialog);
-        bar.addView(gainBtn);
-        beatBtn = tool(Icons.VOICE, "الإيقاع", Theme.ACCENT2, () -> {
-            Track bt = firstLoopTrack();
-            if (bt == null) { Dialogs.toast(this, "ما فيه مسار إيقاع"); return; }
-            beatPanel(bt);
-        });
-        bar.addView(beatBtn);
-        bar.addView(tool(Icons.LEVEL, "الميكسر", Theme.TEXT, this::mixerPanel));
-        bar.addView(tool(Icons.PLUS, "علامة", Theme.AMBER, this::addMarker));
-        bar.addView(tool(Icons.IMPORT, "استيراد", Theme.TEXT, this::pickImport));
-        hs.addView(bar);
-        // Selection actions (shown only while a part is selected)
-        selBar = new LinearLayout(this);
-        selBar.setOrientation(LinearLayout.HORIZONTAL);
-        selBar.setGravity(Gravity.CENTER_VERTICAL);
-        selBar.setBackgroundColor(Theme.alpha(Theme.ACCENT2, 0.10f));
-        selBar.setPadding(Theme.dp(this, 4), Theme.dp(this, 4), Theme.dp(this, 4), Theme.dp(this, 2));
-        selBar.addView(tool(Icons.PLAY, "تشغيل", Theme.ACCENT2, this::playSelection));
-        selBar.addView(tool(Icons.DUPLICATE, "نسخ", Theme.TEXT, this::copySelection));
-        selBar.addView(tool(Icons.SPLIT, "قص", Theme.TEXT, this::cutSelection));
-        selBar.addView(tool(Icons.RIPPLE, "حذف وسحب", Theme.TEXT, this::rippleDelete));
-        selBar.addView(tool(Icons.SILENCE, "كتم", Theme.TEXT, this::silenceRange));
-        selBar.addView(tool(Icons.CLOSE, "إلغاء", Theme.TEXT2, () -> { timeline.clearRange(); updateUi(); }));
-        HorizontalScrollView shs = new HorizontalScrollView(this);
-        shs.setHorizontalScrollBarEnabled(false);
-        shs.addView(selBar);
-        selBarBox = shs;
-        selBarBox.setVisibility(View.GONE);
-        root.addView(selBarBox);
-        // Exact moves for the selected clip (shown while a clip is selected)
-        LinearLayout clipBar = new LinearLayout(this);
-        clipBar.setOrientation(LinearLayout.HORIZONTAL);
-        clipBar.setGravity(Gravity.CENTER_VERTICAL);
-        clipBar.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
-        clipBar.setBackgroundColor(Theme.alpha(Theme.ACCENT, 0.08f));
-        clipBar.setPadding(Theme.dp(this, 4), Theme.dp(this, 2), Theme.dp(this, 10), Theme.dp(this, 2));
-        clipBar.addView(tool(Icons.REWIND, "قبل 0.1ث", Theme.TEXT, () -> nudgeClip(-SR / 10)));
-        clipBar.addView(tool(Icons.FORWARD, "بعد 0.1ث", Theme.TEXT, () -> nudgeClip(SR / 10)));
-        clipBar.addView(tool(Icons.TO_START, "للمؤشر", Theme.ACCENT2, this::clipToPlayhead));
-        clipBarInfo = Theme.text(this, "", 12.5f, Theme.TEXT2, false);
-        clipBarInfo.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
-        clipBar.addView(clipBarInfo, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        clipBarBox = clipBar;
-        clipBarBox.setVisibility(View.GONE);
-        root.addView(clipBarBox);
-        root.addView(hs);
+        // Message with an undo button, over the bottom of the timeline
+        snack = buildSnack();
+        FrameLayout.LayoutParams snlp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM);
+        int sm = Theme.dp(this, 10);
+        snlp.setMargins(sm, 0, sm, Theme.dp(this, 46));
+        tlBox.addView(snack, snlp);
+
+        // One bar at the bottom: it shows what fits what is selected
+        mainBar = buildMainBar();
+        clipBar = buildClipBar();
+        rangeBar = buildRangeBar();
+        FrameLayout bars = new FrameLayout(this);
+        bars.setBackgroundColor(Theme.SURFACE);
+        for (View v : new View[]{mainBar, clipBar, rangeBar}) {
+            bars.addView(v, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            v.setVisibility(v == mainBar ? View.VISIBLE : View.GONE);
+        }
+        shownBar = mainBar;
+        root.addView(bars, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Theme.dp(this, 70)));
 
         // Transport
         LinearLayout tr = new LinearLayout(this);
@@ -393,10 +352,157 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
     }
 
     private IconButton tool(int icon, String label, int color, Runnable action) {
-        IconButton b = new IconButton(this, icon, label).color(color).scale(0.4f);
-        b.setOnClickListener(v -> action.run());
-        b.setLayoutParams(new LinearLayout.LayoutParams(Theme.dp(this, 70), Theme.dp(this, 62)));
+        IconButton b = new IconButton(this, icon, label).color(color).scale(0.42f);
+        b.setOnClickListener(v -> {
+            v.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
+            action.run();
+        });
+        b.setLayoutParams(new LinearLayout.LayoutParams(Theme.dp(this, 60), Theme.dp(this, 58)));
         return b;
+    }
+
+    /** A tool that changes the project, so it is off while playing or recording. */
+    private IconButton editTool(int icon, String label, int color, Runnable action) {
+        IconButton b = tool(icon, label, color, action);
+        editButtons.add(b);
+        return b;
+    }
+
+    /** Nothing selected: everything fits on the screen without scrolling. */
+    private View buildMainBar() {
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setPadding(Theme.dp(this, 4), Theme.dp(this, 7), Theme.dp(this, 4), Theme.dp(this, 5));
+        splitBtn = tool(Icons.SPLIT, "تقسيم", Theme.TEXT, this::split);
+        selectBtn = tool(Icons.SILENCE, "تحديد", Theme.TEXT, this::toggleSelectMode);
+        joinBtn = tool(Icons.JOIN, "دمج", Theme.GREEN, this::joinPieces);
+        pasteBtn = tool(Icons.IMPORT, "لصق", Theme.ACCENT2, this::paste);
+        beatBtn = tool(Icons.VOICE, "الإيقاع", Theme.ACCENT2, () -> {
+            Track bt = firstLoopTrack();
+            if (bt == null) { Dialogs.toast(this, "ما فيه مسار إيقاع"); return; }
+            beatPanel(bt);
+        });
+        View[] all = {tool(Icons.WAND, "أدوات", Theme.ACCENT, this::toolsSheet),
+                tool(Icons.GATE, "الضوضاء", Theme.AMBER, this::noisePrintDialog),
+                tool(Icons.SFX, "مؤثرات", Theme.ACCENT2, this::sfxSheet),
+                selectBtn, splitBtn, pasteBtn, joinBtn, beatBtn,
+                tool(Icons.MORE, "المزيد", Theme.TEXT, this::moreSheet)};
+        for (View v : all) {
+            v.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+            bar.addView(v);
+        }
+        return bar;
+    }
+
+    /** Let go of the clip. After an effect was placed, go back to the voice so the tools work on it. */
+    private void doneWithClip() {
+        timeline.selectedClipId = null;
+        Track t = timeline.selectedTrackOrNull();
+        if (t != null && t.sfx) {
+            int v = voiceTrack();
+            if (v >= 0) timeline.selectedTrack = v;
+        }
+        updateUi();
+    }
+
+    /** First track that holds recordings (not effects, beat or metronome), or -1. */
+    private int voiceTrack() {
+        for (int i = 0; i < project.tracks.size(); i++) {
+            Track t = project.tracks.get(i);
+            if (!t.sfx && !t.click && !t.loop) return i;
+        }
+        return -1;
+    }
+
+    private View buildClipBar() {
+        clipJoinBtn = editTool(Icons.JOIN, "دمج", Theme.GREEN, this::joinPieces);
+        return scrollBar(Theme.alpha(Theme.ACCENT, 0.10f),
+                tool(Icons.CHECK, "تم", Theme.ACCENT2, this::doneWithClip),
+                editTool(Icons.SPLIT, "تقسيم", Theme.TEXT, this::split),
+                editTool(Icons.DELETE, "حذف", Theme.RED, this::delete),
+                clipJoinBtn,
+                editTool(Icons.VOLUME, "مستوى", Theme.TEXT, this::gainDialog),
+                tool(Icons.WAND, "أدوات", Theme.ACCENT, this::toolsSheet),
+                editTool(Icons.FADE, "تلاشي", Theme.TEXT, this::fadeDialog),
+                editTool(Icons.DUPLICATE, "تكرار", Theme.TEXT, this::duplicate),
+                editTool(Icons.TO_START, "للمؤشر", Theme.TEXT, this::clipToPlayhead),
+                editTool(Icons.FORWARD, "بعد 0.1ث", Theme.TEXT, () -> nudgeClip(SR / 10)),
+                editTool(Icons.REWIND, "قبل 0.1ث", Theme.TEXT, () -> nudgeClip(-SR / 10)));
+    }
+
+    private View buildRangeBar() {
+        return scrollBar(Theme.alpha(Theme.ACCENT2, 0.10f),
+                tool(Icons.CLOSE, "إلغاء", Theme.TEXT2, () -> { timeline.clearRange(); updateUi(); }),
+                tool(Icons.PLAY, "تشغيل", Theme.ACCENT2, this::playSelection),
+                editTool(Icons.RIPPLE, "حذف وسحب", Theme.RED, this::rippleDelete),
+                tool(Icons.WAND, "أدوات", Theme.ACCENT, this::toolsSheet),
+                editTool(Icons.SPLIT, "قص", Theme.TEXT, this::cutSelection),
+                tool(Icons.DUPLICATE, "نسخ", Theme.TEXT, this::copySelection),
+                editTool(Icons.SILENCE, "كتم", Theme.TEXT, this::silenceRange),
+                editTool(Icons.JOIN, "دمج", Theme.GREEN, this::joinPieces));
+    }
+
+    private View scrollBar(int tint, View... tools) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setPadding(Theme.dp(this, 4), Theme.dp(this, 7), Theme.dp(this, 4), Theme.dp(this, 5));
+        for (View v : tools) row.addView(v);
+        HorizontalScrollView hs = new HorizontalScrollView(this);
+        hs.setHorizontalScrollBarEnabled(false);
+        hs.setFillViewport(true);
+        hs.setBackgroundColor(tint);
+        hs.addView(row);
+        return hs;
+    }
+
+    private void showBar(View bar) {
+        if (bar == shownBar) return;
+        shownBar.animate().cancel();
+        shownBar.setVisibility(View.GONE);
+        shownBar = bar;
+        if (bar instanceof HorizontalScrollView) bar.post(() -> ((HorizontalScrollView) bar).fullScroll(View.FOCUS_RIGHT));
+        bar.setVisibility(View.VISIBLE);
+        bar.setAlpha(0f);
+        bar.setTranslationY(Theme.dpf(this, 10));
+        bar.animate().alpha(1f).translationY(0).setDuration(150);
+    }
+
+    private View buildSnack() {
+        LinearLayout s = new LinearLayout(this);
+        s.setOrientation(LinearLayout.HORIZONTAL);
+        s.setGravity(Gravity.CENTER_VERTICAL);
+        s.setPaddingRelative(Theme.dp(this, 16), Theme.dp(this, 6), Theme.dp(this, 6), Theme.dp(this, 6));
+        s.setBackground(Theme.outlined(0xF5262636, Theme.STROKE, Theme.dpf(this, 16), Theme.dp(this, 1)));
+        snackText = Theme.text(this, "", 13.5f, Theme.TEXT, false);
+        s.addView(snackText, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView u = Theme.text(this, "تراجع ↶", 14, Theme.ACCENT2, true);
+        u.setPadding(Theme.dp(this, 14), Theme.dp(this, 10), Theme.dp(this, 14), Theme.dp(this, 10));
+        u.setBackground(Theme.pressable(Theme.rounded(0, 0), Theme.dpf(this, 12)));
+        u.setOnClickListener(v -> undo());
+        s.addView(u);
+        s.setVisibility(View.GONE);
+        return s;
+    }
+
+    private final Runnable snackOff = this::hideSnack;
+
+    /** Say what just changed, with undo right next to it. Goes away by itself or with the next edit. */
+    private void snack(String msg) {
+        snack.removeCallbacks(snackOff);
+        snackText.setText(msg);
+        snack.animate().cancel();
+        snack.setVisibility(View.VISIBLE);
+        snack.setAlpha(0f);
+        snack.setTranslationY(Theme.dpf(this, 16));
+        snack.animate().alpha(1f).translationY(0).setDuration(160);
+        snack.postDelayed(snackOff, 5000);
+    }
+
+    private void hideSnack() {
+        if (snack == null) return;
+        snack.removeCallbacks(snackOff);
+        snack.animate().cancel();
+        snack.setVisibility(View.GONE);
     }
 
     /**
@@ -442,7 +548,7 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         timeline.selectedClipId = moved.id;
         afterEdit(true);
         timeline.invalidate();
-        if (covers) Dialogs.toast(this, "غطّى على جزء من مقطع ثاني. تقدر تتراجع ↶");
+        if (covers) snack("غطّى على جزء من مقطع ثاني");
     }
 
     private void updateUi() {
@@ -456,19 +562,20 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         redoBtn.setEnabled(idle && history.canRedo());
         Clip clip = timeline.selectedClip();
         boolean range = timeline.hasRange();
+        for (View v : editButtons) v.setEnabled(idle);
         splitBtn.setEnabled(idle);
-        deleteBtn.setEnabled(idle && (clip != null || range));
-        rippleBtn.setEnabled(idle && range);
-        pasteBtn.setEnabled(idle && session.clipboard != null && !session.clipboard.isEmpty());
-        beatBtn.setVisibility(firstLoopTrack() != null && !firstLoopTrack().click ? View.VISIBLE : View.GONE);
-        selBarBox.setVisibility(range && st != AudioEngine.State.RECORDING ? View.VISIBLE : View.GONE);
-        boolean clipTools = clip != null && !range && idle;
-        clipBarBox.setVisibility(clipTools ? View.VISIBLE : View.GONE);
-        if (clipTools) clipBarInfo.setText("يبدأ " + Theme.time(clip.start, SR, true));
+        boolean canPaste = session.clipboard != null && !session.clipboard.isEmpty();
+        boolean beat = firstLoopTrack() != null;
+        Track st0 = timeline.selectedTrackOrNull();
+        boolean pieces = st0 != null && !st0.loop && st0.clips.size() > 1;
+        pasteBtn.setVisibility(canPaste ? View.VISIBLE : View.GONE);
+        pasteBtn.setEnabled(idle);
+        beatBtn.setVisibility(beat ? View.VISIBLE : View.GONE);
+        joinBtn.setVisibility(beat && !pieces ? View.GONE : View.VISIBLE);
+        joinBtn.setEnabled(idle && pieces);
+        clipJoinBtn.setEnabled(idle && pieces);
+        showBar(st == AudioEngine.State.RECORDING ? mainBar : range ? rangeBar : clip != null ? clipBar : mainBar);
         selectBtn.color(timeline.selectMode ? Theme.ACCENT2 : Theme.TEXT).background(timeline.selectMode ? Theme.alpha(Theme.ACCENT2, 0.16f) : 0);
-        dupBtn.setEnabled(idle && clip != null);
-        fadeBtn.setEnabled(idle && clip != null);
-        gainBtn.setEnabled(idle && (clip != null || timeline.selectedTrackOrNull() != null));
         timeText.setTextColor(st == AudioEngine.State.RECORDING ? Theme.RED : Theme.TEXT);
         timeText.setText(Theme.time(engine.position(), SR, true));
         updateMicChip();
@@ -476,15 +583,15 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         hint.setVisibility(st == AudioEngine.State.RECORDING ? View.INVISIBLE : View.VISIBLE);
         if (st != AudioEngine.State.RECORDING) meter.reset();
         if (range) {
-            hint.setText("محدد " + Theme.time(timeline.selB - timeline.selA, SR, true) + " — اختر «حذف وسحب» أو أداة من «أدوات»");
+            hint.setText("محدد " + Theme.time(timeline.selB - timeline.selA, SR, true) + " — وش تبي تسوي فيه؟");
         } else if (timeline.selectMode) {
-            hint.setText("وضع التحديد: اسحب على المسار عشان تحدد جزء");
+            hint.setText("اسحب على المسار وحدد الجزء");
         } else if (clip != null) {
-            hint.setText("اسحب المقطع لتحريكه على أي ثانية  •  مطوّل = ترتيب المقاطع  •  الأطراف = قص");
+            hint.setText("يبدأ " + Theme.time(clip.start, SR, true) + "  •  اسحبه لتحريكه، وأطرافه لقصّه");
         } else if (project.duration() == 0) {
             hint.setText("اضغط الزر الأحمر وابدأ الكلام");
         } else {
-            hint.setText("اضغط على مقطع عشان تختاره وتسحبه  •  مطوّل على مقطع = ترتيب  •  «تحديد» = تحديد جزء");
+            hint.setText("اضغط على مقطع لتعديله، ومطوّل لترتيبه");
         }
         timeline.invalidate();
     }
@@ -583,6 +690,7 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
 
     @Override
     public void afterEdit(boolean structural) {
+        hideSnack();
         engine.projectChanged(project);
         save();
         updateUi();
@@ -687,7 +795,7 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         Edits.carve(t, timeline.selA, timeline.selB);
         timeline.clearRange();
         afterEdit(true);
-        Dialogs.toast(this, "تم القص ✓ اضغط «لصق» وين ما تبي");
+        snack("تم القص ✓ اضغط «لصق» وين ما تبي");
     }
 
     private void paste() {
@@ -856,6 +964,15 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
 
     private void startRecording() {
         if (engine.state() == AudioEngine.State.PLAYING) engine.stop();
+        // Effects have their own tracks: record on the voice track instead.
+        Track pick = timeline.selectedTrackOrNull();
+        if (pick != null && (pick.sfx || pick.click)) {
+            int to = voiceTrack();
+            if (to < 0) { project.addTrack(project.nextTrackName()); to = project.tracks.size() - 1; }
+            timeline.selectedTrack = to;
+            timeline.selectedClipId = null;
+            Dialogs.toast(this, "التسجيل بينزل على «" + project.tracks.get(to).name + "»");
+        }
         // Recording over other tracks needs headphones, or the speaker gets recorded too.
         boolean wantsOthers = project.beatMode || prefs.playOthers();
         boolean othersAudio = false;
@@ -939,7 +1056,7 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         RecordService.stop(this);
         updateUi();
-        if (session.lastCommitRemovedAfter) Dialogs.toast(this, "سجّلت فوق الكلام القديم وشلت اللي بعده. تقدر تتراجع ↶");
+        if (session.lastCommitRemovedAfter) snack("سجّلت فوق الكلام القديم وانشال اللي بعده");
     }
 
     private void undo() {
@@ -989,6 +1106,7 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
             timeline.clearRange();
             timeline.selectedClipId = null;
             afterEdit(true);
+            snack("انحذف الجزء");
             return;
         }
         Clip c = timeline.selectedClip();
@@ -997,6 +1115,7 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         t.clips.remove(c);
         timeline.selectedClipId = null;
         afterEdit(true);
+        snack("انحذف المقطع");
     }
 
     /**
@@ -1028,6 +1147,7 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         timeline.selectedClipId = null;
         afterEdit(true);
         onSeek(a);
+        snack("انحذف الجزء (" + fmtSec((b - a) / (float) SR) + ") وتقرّب الباقي");
     }
 
     private void duplicate() {
@@ -1116,40 +1236,192 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
     private void toolsSheet() {
         if (engine.isBusy() && engine.state() != AudioEngine.State.RECORDING) engine.stop();
         if (engine.state() == AudioEngine.State.RECORDING) { Dialogs.toast(this, "أوقف التسجيل أول"); return; }
-        List<Dialogs.Item> items = new ArrayList<>();
-        items.add(new Dialogs.Item(Icons.WAND, Theme.GREEN, "سلسلة القناة ⚡", "كل أدواتك المفضلة بضغطة وحدة", this::chainDialog));
-        items.add(Dialogs.Item.header("تنظيف الصوت"));
-        items.add(new Dialogs.Item(Icons.GATE, Theme.AMBER, "إزالة الضوضاء بعينة", "تحدد مكان الضوضاء (مكيف، مروحة) وتنشال من التسجيل كله", this::noisePrintDialog));
-        items.add(new Dialogs.Item(Icons.WAND, Theme.ACCENT, "إزالة الضوضاء بالذكاء الاصطناعي", "تلقائي، للضجة المتغيرة (شارع، ناس)", this::denoiseDialog));
-        items.add(new Dialogs.Item(Icons.VOICE, Theme.ACCENT2, "إزالة صدى الغرفة", "يخفف الرنّة والصدى (للصدى الخفيف والمتوسط)", this::dereverbDialog));
-        items.add(new Dialogs.Item(Icons.SILENCE, Theme.AMBER, "إزالة الصمت", "يقصّر الفراغات الطويلة بين الكلام", () -> videoGuard("«إزالة الصمت»", null, this::silenceDialog)));
-        items.add(new Dialogs.Item(Icons.FADE, Theme.ACCENT2, "مزيل الصفير (De-esser)", "يخفف حدّة السين والشين والصاد", this::deEsserDialog));
-        items.add(new Dialogs.Item(Icons.VOLUME, Theme.AMBER, "مزيل الطنين الكهربائي", "طنين الكهرباء والشواحن (60 أو 50 هرتز)، يلقاه لحاله", this::deHumDialog));
-        items.add(new Dialogs.Item(Icons.WAND, Theme.ACCENT2, "مزيل طقطقة الفم", "أصوات الريق والشفايف القصيرة بين الكلام", this::deClickDialog));
-        items.add(new Dialogs.Item(Icons.GATE, Theme.GREEN, "بوابة الضوضاء", "تكتم الضجة الخفيفة بين الكلام", this::gateDialog));
-        items.add(Dialogs.Item.header("تحسين الصوت"));
-        items.add(new Dialogs.Item(Icons.MIC, Theme.ACCENT, "صوت إذاعي بضغطة", "فلتر + كمبرسر + وضوح، جاهز", this::broadcastDialog));
-        items.add(new Dialogs.Item(Icons.VOICE, Theme.ACCENT2, "تخفيف الصوت الحلقي", "يريّح النبرة اللي طالعة من الحنجرة وينعّم الهمزة", this::throatDialog));
-        items.add(new Dialogs.Item(Icons.LEVEL, Theme.GREEN, "توحيد مستوى الصوت (Normalize)", "‎−16 أو ‎−14 LUFS أو ذروة ‎−1 dB", this::normalizeDialog));
-        items.add(new Dialogs.Item(Icons.VOLUME, Theme.ACCENT2, "كمبرسر (Compressor)", "يقرّب الصوت العالي من الواطي", this::compressorDialog));
-        items.add(new Dialogs.Item(Icons.TRACK, Theme.AMBER, "إيكولايزر (EQ)", "باس، وسط، حدّة، وقص الطنين", this::eqDialog));
-        items.add(Dialogs.Item.header("تغيير الصوت"));
-        items.add(new Dialogs.Item(Icons.VOICE, Theme.ACCENT, "مغيّر الهوية", "صوت طبيعي بس ما يتعرّف عليك", this::voiceDialog));
-        items.add(new Dialogs.Item(Icons.VOICE, Theme.GREEN, "صدى وريفيرب", "صدى، غرفة، قاعة", this::spaceDialog));
-        items.add(new Dialogs.Item(Icons.FORWARD, Theme.ACCENT2, "التسريع والتبطيء", "أسرع أو أبطأ بنفس طبقة الصوت", () -> videoGuard("«التسريع والتبطيء»", null, this::tempoDialog)));
+        List<Dialogs.Item> clean = new ArrayList<>(), better = new ArrayList<>(), change = new ArrayList<>(), music = new ArrayList<>();
+        clean.add(new Dialogs.Item(Icons.WAND, Theme.GREEN, "سلسلة القناة ⚡", "كل أدواتك المفضلة بضغطة وحدة", fx(this::chainDialog, false)));
+        clean.add(new Dialogs.Item(Icons.SILENCE, Theme.AMBER, "إزالة الصمت", "يشيل الفراغات بين الكلام ويدمج الصوت قطعة وحدة", () -> videoGuard("«إزالة الصمت»", null, fx(this::silenceDialog, false))));
+        clean.add(new Dialogs.Item(Icons.GATE, Theme.AMBER, "إزالة الضوضاء بعينة", "تحدد مكان الضوضاء (مكيف، مروحة) وتنشال من التسجيل كله", this::noisePrintDialog));
+        clean.add(new Dialogs.Item(Icons.WAND, Theme.ACCENT, "إزالة الضوضاء بالذكاء الاصطناعي", "تلقائي، للضجة المتغيرة (شارع، ناس)", fx(this::denoiseDialog, false)));
+        clean.add(new Dialogs.Item(Icons.VOICE, Theme.ACCENT2, "إزالة صدى الغرفة", "يخفف الرنّة والصدى", fx(this::dereverbDialog, false)));
+        clean.add(new Dialogs.Item(Icons.FADE, Theme.ACCENT2, "مزيل الصفير (De-esser)", "يخفف حدّة السين والشين والصاد", fx(this::deEsserDialog, false)));
+        clean.add(new Dialogs.Item(Icons.WAND, Theme.ACCENT2, "مزيل طقطقة الفم", "أصوات الريق والشفايف القصيرة", fx(this::deClickDialog, false)));
+        clean.add(new Dialogs.Item(Icons.VOLUME, Theme.AMBER, "مزيل الطنين الكهربائي", "طنين الكهرباء والشواحن، يلقاه لحاله", fx(this::deHumDialog, false)));
+        clean.add(new Dialogs.Item(Icons.GATE, Theme.GREEN, "بوابة الضوضاء", "تكتم الضجة الخفيفة بين الكلام", fx(this::gateDialog, false)));
+
+        better.add(new Dialogs.Item(Icons.MIC, Theme.ACCENT, "صوت إذاعي بضغطة", "فلتر + كمبرسر + وضوح، جاهز", fx(this::broadcastDialog, false)));
+        better.add(new Dialogs.Item(Icons.VOICE, Theme.ACCENT2, "تخفيف الصوت الحلقي", "يريّح النبرة اللي طالعة من الحنجرة وينعّم الهمزة", fx(this::throatDialog, false)));
+        better.add(new Dialogs.Item(Icons.LEVEL, Theme.GREEN, "توحيد مستوى الصوت (Normalize)", "يخلي صوتك بنفس مستوى يوتيوب أو البودكاست", fx(this::normalizeDialog, false)));
+        better.add(new Dialogs.Item(Icons.VOLUME, Theme.ACCENT2, "كمبرسر (Compressor)", "يقرّب الصوت العالي من الواطي", fx(this::compressorDialog, false)));
+        better.add(new Dialogs.Item(Icons.TRACK, Theme.AMBER, "إيكولايزر (EQ)", "باس، وسط، حدّة، وقص الطنين", fx(this::eqDialog, false)));
+
+        change.add(new Dialogs.Item(Icons.VOICE, Theme.ACCENT, "مغيّر الهوية", "صوت طبيعي بس ما يتعرّف عليك", fx(this::voiceDialog, false)));
+        change.add(new Dialogs.Item(Icons.VOICE, Theme.GREEN, "صدى وريفيرب", "صدى، غرفة، قاعة", fx(this::spaceDialog, true)));
+        change.add(new Dialogs.Item(Icons.FORWARD, Theme.ACCENT2, "التسريع والتبطيء", "أسرع أو أبطأ بنفس طبقة الصوت", () -> videoGuard("«التسريع والتبطيء»", null, fx(this::tempoDialog, true))));
         if (timeline.hasRange())
-            items.add(new Dialogs.Item(Icons.SILENCE, Theme.TEXT2, "كتم الجزء المحدد", "يحوّل الجزء المحدد لصمت", this::silenceRange));
-        items.add(Dialogs.Item.header("للموسيقيين"));
-        items.add(new Dialogs.Item(Icons.LEVEL, Theme.AMBER, "مترونوم", "نقرات على السرعة اللي تبيها، ما تطلع في التصدير", this::metronomeDialog));
+            change.add(new Dialogs.Item(Icons.SILENCE, Theme.TEXT2, "كتم الجزء المحدد", "يحوّل الجزء المحدد لصمت", this::silenceRange));
+
+        music.add(new Dialogs.Item(Icons.LEVEL, Theme.AMBER, "مترونوم", "نقرات على السرعة اللي تبيها، ما تطلع في التصدير", this::metronomeDialog));
         Track lt = firstLoopTrack();
-        if (lt != null && !lt.click)
-            items.add(new Dialogs.Item(Icons.FORWARD, Theme.ACCENT2, "سرعة ونغمة الإيقاع", "غيّر الـ BPM والنغمة ويبقى يتكرر", () -> beatPanel(lt)));
-        items.add(Dialogs.Item.header("المشروع"));
-        items.add(new Dialogs.Item(Icons.IMPORT, Theme.TEXT2, "استيراد ملفات صوت", "صوت أو فيديو، ملف أو أكثر", this::pickImport));
-        items.add(new Dialogs.Item(Icons.PLUS, Theme.TEXT2, "مسار جديد", null, this::onAddTrack));
-        items.add(new Dialogs.Item(Icons.EXPORT, Theme.ACCENT2, "تصدير", "M4A لليوتيوب أو WAV", this::exportDialog));
+        if (lt != null)
+            music.add(new Dialogs.Item(Icons.FORWARD, Theme.ACCENT2, "سرعة ونغمة الإيقاع", "غيّر الـ BPM والنغمة ويبقى يتكرر", () -> beatPanel(lt)));
+        Dialogs.tabs(this, "الأدوات", new String[]{"تنظيف", "تحسين", "تغيير الصوت", "موسيقى"},
+                java.util.Arrays.asList(clean, better, change, music), toolsTab, i -> toolsTab = i);
+    }
+
+    /** Things about the whole project. */
+    private void moreSheet() {
+        if (engine.state() == AudioEngine.State.RECORDING) { Dialogs.toast(this, "أوقف التسجيل أول"); return; }
+        List<Dialogs.Item> items = new ArrayList<>();
+        items.add(new Dialogs.Item(Icons.IMPORT, Theme.ACCENT2, "استيراد ملفات صوت", "صوت أو فيديو، ملف أو أكثر", this::pickImport));
+        items.add(new Dialogs.Item(Icons.LEVEL, Theme.GREEN, "الميكسر", "مستوى كل مسار، والكتم والخفض التلقائي", this::mixerPanel));
+        items.add(new Dialogs.Item(Icons.VOLUME, Theme.ACCENT, "مستوى المسار المحدد", null, this::gainDialog));
+        items.add(new Dialogs.Item(Icons.PLUS, Theme.AMBER, "علامة عند المؤشر", "تعلّم مكان ترجع له بعدين", this::addMarker));
+        items.add(new Dialogs.Item(Icons.TRACK, Theme.TEXT2, "مسار جديد", null, this::onAddTrack));
         items.add(new Dialogs.Item(Icons.SETTINGS, Theme.TEXT2, "الإعدادات", "المايك وطريقة التسجيل", this::settingsDialog));
-        Dialogs.sheet(this, "الأدوات", items);
+        Dialogs.sheet(this, "المزيد", items);
+    }
+
+    // ---- joining pieces
+
+    /**
+     * Make one clip out of many, so everything after that works on all of it: the selected part
+     * when there is one, otherwise the whole track.
+     */
+    private void joinPieces() {
+        Track t = selTrack();
+        if (t == null) return;
+        long[] sp = timeline.hasRange() ? Edits.spanOf(t, timeline.selA, timeline.selB)
+                : Edits.spanOf(t, 0, Long.MAX_VALUE);
+        if (sp == null || Edits.countIn(t, sp[0], sp[1]) < 2) { Dialogs.toast(this, "الصوت قطعة وحدة أصلًا"); return; }
+        long gaps = Edits.gapsIn(t, sp[0], sp[1]);
+        if (gaps < SR / 20) { runJoin(t, sp, false); return; }
+        final boolean[] close = {false};
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.addView(Dialogs.note(this, "بين المقاطع فراغات مجموعها " + fmtSec(gaps / (float) SR) + ". وش أسوي فيها؟"));
+        box.addView(Dialogs.chips(this, new String[]{"خلّها مثل ما هي", "شيلها وقرّب المقاطع"}, 0, i -> close[0] = i == 1));
+        Dialogs.panel(this, "دمج المقاطع", box, "دمج", () -> {
+            if (close[0]) videoGuard("إزالة الفراغات", null, () -> runJoin(t, sp, true));
+            else runJoin(t, sp, false);
+        }, "إلغاء", null);
+    }
+
+    private void runJoin(Track t, long[] sp, boolean closeGaps) {
+        final int count = Edits.countIn(t, sp[0], sp[1]);
+        rework(t, "أدمج المقاطع…", (work, p) -> {
+            long end = sp[1];
+            if (closeGaps) end -= Edits.closeGaps(work, sp[0], sp[1]);
+            return FxRunner.join(work, sp[0], end, sources, p).id;
+        }, id -> {
+            timeline.clearRange();
+            timeline.selectedClipId = null;
+        }, () -> "دمجت " + (count == 2 ? "مقطعين" : count <= 10 ? count + " مقاطع" : count + " مقطع") + " في قطعة وحدة ✓");
+    }
+
+    private interface TrackWork { String run(Track work, Progress p) throws Exception; }
+
+    /** Change a copy of a track in the background, then put it in place as one undo step. */
+    private void rework(Track t, String title, TrackWork job, java.util.function.Consumer<String> placed, Supplier<String> done) {
+        if (engine.isBusy()) engine.stop();
+        preview.stop();
+        AtomicBoolean cancelled = new AtomicBoolean();
+        Dialogs.ProgressCard card = Dialogs.progress(this, title, () -> cancelled.set(true));
+        final Track work = t.copy();
+        worker.execute(() -> {
+            String err = null, res = null;
+            try {
+                res = job.run(work, f -> { card.update(f); return !cancelled.get(); });
+            } catch (Progress.Cancelled e) {
+                err = "";
+            } catch (Throwable e) {
+                err = e.getMessage() == null ? e.toString() : e.getMessage();
+            }
+            final String fe = err, fr = res;
+            runOnUiThread(() -> {
+                card.dismiss();
+                if (fe != null) { if (!fe.isEmpty()) Dialogs.message(this, "ما زبطت", fe); return; }
+                Track live = trackById(t.id);
+                if (live == null || fr == null) { if (fe == null && done != null) Dialogs.toast(this, done.get()); return; }
+                history.save(project);
+                live.clips.clear();
+                live.clips.addAll(work.clips);
+                live.sort();
+                placed.accept(fr);
+                afterEdit(true);
+                snack(done.get());
+            });
+        });
+    }
+
+    // ---- sound effects
+
+    private void sfxSheet() {
+        if (engine.state() == AudioEngine.State.RECORDING) { Dialogs.toast(this, "أوقف التسجيل أول"); return; }
+        if (engine.isBusy()) engine.stop();
+        new SfxSheet(this, sfx, preview, worker, sfxTab, new SfxSheet.Host() {
+            @Override public void insert(SfxStore.Item item) { insertSfx(item); }
+
+            @Override public void pickFiles() { pickAudio(REQ_SFX); }
+
+            @Override public void tab(int index) { sfxTab = index; }
+        });
+    }
+
+    /** Put an effect at the playhead, on an effects track that is free there. */
+    private void insertSfx(SfxStore.Item item) {
+        final long pos = engine.position();
+        worker.execute(() -> {
+            String src = null, err = null;
+            try { src = sfx.copyInto(item, sources); } catch (Exception e) { err = e.getMessage() == null ? e.toString() : e.getMessage(); }
+            final String fs = src, fe = err;
+            runOnUiThread(() -> {
+                if (fe != null) { Dialogs.message(this, "ما قدرت أضيف المؤثر", fe); return; }
+                history.save(project);
+                Clip c = new Clip();
+                c.id = Ids.next();
+                c.src = fs;
+                c.start = pos;
+                c.length = item.length;
+                c.gainDb = item.gainDb;
+                c.fadeIn = Edits.EDGE_FADE;
+                c.fadeOut = Edits.EDGE_FADE;
+                c.clampFades();
+                Track t = Edits.sfxTrackFor(project, pos, c.length);
+                t.clips.add(c);
+                t.sort();
+                timeline.clearRange();
+                timeline.selectedTrack = project.tracks.indexOf(t);
+                timeline.selectedClipId = c.id;
+                afterEdit(true);
+                timeline.ensureTrackVisible(timeline.selectedTrack);
+                timeline.ensureVisible(pos);
+                snack("انضاف «" + item.name + "» عند " + Theme.time(pos, SR, true));
+            });
+        });
+    }
+
+    private void addSfxFiles(List<Uri> uris) {
+        AtomicBoolean cancelled = new AtomicBoolean();
+        Dialogs.ProgressCard card = Dialogs.progress(this, "أضيف المؤثرات…", () -> cancelled.set(true));
+        worker.execute(() -> {
+            String err = null;
+            for (int i = 0; i < uris.size(); i++) {
+                final int k = i;
+                try {
+                    sfx.add(this, uris.get(i), f -> { card.update((k + f) / uris.size()); return !cancelled.get(); });
+                } catch (Progress.Cancelled e) {
+                    break;
+                } catch (Throwable e) {
+                    err = e.getMessage() == null ? e.toString() : e.getMessage();
+                }
+            }
+            final String fe = err;
+            runOnUiThread(() -> {
+                card.dismiss();
+                sfxTab = SfxSheet.MINE;
+                sfxSheet();
+                if (fe != null) Dialogs.message(this, "ما قدرت أضيف كل الملفات", fe);
+            });
+        });
     }
 
     /** What an effect applies to. */
@@ -1161,6 +1433,47 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         String label;
         boolean wholeClip;
         String clipId;
+        /** WHOLE, CLIP or RANGE. */
+        int scope;
+    }
+
+    private static final int WHOLE = 0, CLIP = 1, RANGE = 2;
+    /** What the open tool works on; -1 = the tool decides from the selection. */
+    private int scope = -1;
+    private boolean clipFirst;
+    private Runnable openTool;
+    private Dialog toolPanel;
+
+    /**
+     * Open a tool. Without a selected part it works on the whole track, even when a clip happens
+     * to be selected (a tap on the timeline selects one), except tools marked clipFirst.
+     */
+    private Runnable fx(Runnable dialog, boolean preferClip) {
+        return () -> {
+            scope = -1;
+            clipFirst = preferClip;
+            openTool = dialog;
+            toolPanel = null;
+            dialog.run();
+        };
+    }
+
+    /** Buttons to choose what the tool works on, when there is a choice. */
+    private View scopeChips(Target g) {
+        List<Integer> modes = new ArrayList<>();
+        List<String> names = new ArrayList<>();
+        modes.add(WHOLE);
+        names.add("المسار كله");
+        if (timeline.selectedClip() != null && g.track.clips.size() > 1) { modes.add(CLIP); names.add("المقطع المحدد"); }
+        if (timeline.hasRange()) { modes.add(RANGE); names.add("الجزء المحدد"); }
+        if (modes.size() < 2) return null;
+        return Dialogs.chips(this, names.toArray(new String[0]), modes.indexOf(g.scope), i -> {
+            if (modes.get(i) == g.scope || openTool == null) return;
+            Dialog old = toolPanel;
+            scope = modes.get(i);
+            openTool.run(); // same tool again, measured on the new target
+            if (old != null) old.dismiss();
+        });
     }
 
     private Target target() {
@@ -1168,10 +1481,13 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         if (t == null) return null;
         Target g = new Target();
         g.track = t;
-        if (timeline.hasRange()) {
+        Clip c = timeline.selectedClip();
+        int m = scope >= 0 ? scope : timeline.hasRange() ? RANGE : (clipFirst || t.sfx) && c != null ? CLIP : WHOLE;
+        if (m == RANGE && !timeline.hasRange() || m == CLIP && c == null) m = WHOLE;
+        g.scope = m;
+        if (m == RANGE) {
             g.from = timeline.selA; g.to = timeline.selB; g.label = "على الجزء المحدد (" + Theme.time(g.to - g.from, SR, true) + ")";
-        } else if (timeline.selectedClip() != null) {
-            Clip c = timeline.selectedClip();
+        } else if (m == CLIP) {
             g.from = c.start; g.to = c.end(); g.label = "على المقطع المحدد (" + Theme.time(c.length, SR, true) + ")";
             g.wholeClip = true;
             g.clipId = c.id;
@@ -1199,6 +1515,7 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         history.save(project);
         Edits.carve(t, timeline.selA, timeline.selB);
         afterEdit(true);
+        snack("انكتم الجزء المحدد");
     }
 
     private byte[] loadDenoiseModel() throws IOException {
@@ -1357,13 +1674,14 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
                 if (Math.abs(job.ratio() - 1.0) > 1e-9) {
                     long newLen = sources.length(fs);
                     c = FxRunner.replaceStretch(live, g.from, g.to, fs, newLen);
-                    if (timeline.hasRange()) timeline.selB = timeline.selA + newLen;
+                    if (g.scope == RANGE) timeline.selB = timeline.selA + newLen;
                 } else {
                     c = FxRunner.replace(live, g.from, g.to, fs);
                 }
-                timeline.selectedClipId = timeline.hasRange() ? null : c.id;
+                if (g.scope != RANGE) timeline.clearRange();
+                timeline.selectedClipId = g.scope == CLIP ? c.id : null;
                 afterEdit(true);
-                Dialogs.toast(this, "تم ✓  (تقدر تتراجع ↶)");
+                snack(g.scope == WHOLE ? "تم ✓ على المسار كله" : g.scope == CLIP ? "تم ✓ على المقطع" : "تم ✓ على الجزء المحدد");
             });
         });
     }
@@ -1371,16 +1689,19 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
     private LinearLayout box(Target g) {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
+        View chips = scopeChips(g);
+        if (chips != null) box.addView(chips);
         box.addView(Dialogs.note(this, g.label));
         return box;
     }
 
     private void showFx(String title, LinearLayout box, Target g, Supplier<Job> job, String working, Runnable beforeApply) {
         box.addView(previewRow(g, job));
-        Dialogs.panel(this, title, box, "تطبيق", () -> {
+        toolPanel = Dialogs.panel(this, title, box, "تطبيق", () -> {
             if (beforeApply != null) beforeApply.run();
             apply(g, working, job.get());
-        }, "إغلاق", null).setOnDismissListener(d -> preview.stop());
+        }, "إغلاق", null);
+        toolPanel.setOnDismissListener(d -> preview.stop());
     }
 
     // ---- cleaning
@@ -1488,54 +1809,55 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         box.addView(minLen.view);
         box.addView(keep.view);
         box.addView(thr.view);
-        box.addView(Dialogs.note(this, "يقص الفراغات من المسار نفسه ويقرّب الكلام لبعض. مستوى الصمت محسوب تلقائيًا (" + Math.round(auto) + " dB)."));
-        Dialogs.panel(this, "إزالة الصمت", box, "تطبيق", () -> runSilence(g, thr.get(), minLen.get(), keep.get()), "إغلاق", null);
+        Switch join = styledSwitch("ادمج الصوت قطعة وحدة بعدها", prefs.silenceJoin());
+        box.addView(join);
+        box.addView(Dialogs.note(this, "مع الدمج أي تأثير تحطه بعدين يمشي على الصوت كله. طفّه لو تبي تعدّل كل قطعة لحالها. مستوى الصمت محسوب تلقائيًا (" + Math.round(auto) + " dB)."));
+        toolPanel = Dialogs.panel(this, "إزالة الصمت", box, "تطبيق", () -> {
+            prefs.silenceJoin(join.isChecked());
+            runSilence(g, thr.get(), minLen.get(), keep.get(), join.isChecked());
+        }, "إغلاق", null);
     }
 
-    private void runSilence(Target g, float thrDb, float minSec, float keepSec) {
-        AtomicBoolean cancelled = new AtomicBoolean();
-        Dialogs.ProgressCard card = Dialogs.progress(this, "أدوّر على الفراغات…", () -> cancelled.set(true));
-        worker.execute(() -> {
-            List<Dynamics.Span> spans = null;
-            String err = null;
-            try {
-                spans = FxRunner.findSilence(g.snapshot, g.from, g.to, thrDb, Math.max(minSec, keepSec + 0.05f), sources, f -> {
-                    card.update(f);
-                    return !cancelled.get();
-                });
-            } catch (Progress.Cancelled e) {
-                err = null;
-            } catch (Throwable e) {
-                err = e.getMessage() == null ? e.toString() : e.getMessage();
+    /** The parts to cut from found pauses, keeping `keepSec` of each. */
+    private static List<long[]> cutsFor(List<Dynamics.Span> spans, float keepSec) {
+        long half = Math.round(keepSec * SR / 2);
+        List<long[]> cuts = new ArrayList<>();
+        for (Dynamics.Span s : spans) {
+            long a = s.start + half, b = s.end - half;
+            if (b - a >= SR / 20) cuts.add(new long[]{a, b});
+        }
+        return cuts;
+    }
+
+    private void runSilence(Target g, float thrDb, float minSec, float keepSec, boolean join) {
+        final List<long[]> cuts = new ArrayList<>();
+        final long[] removed = {0};
+        final boolean[] joined = {false};
+        rework(g.track, "أشيل الفراغات…", (work, p) -> {
+            float share = join ? 0.6f : 1f;
+            cuts.addAll(cutsFor(FxRunner.findSilence(work, g.from, g.to, thrDb, Math.max(minSec, keepSec + 0.05f), sources,
+                    f -> p.update(f * share)), keepSec));
+            long[] now = Edits.spanOf(work, g.from, g.to);
+            // Nothing to cut, but the sound is still in pieces (from an earlier run): join them anyway.
+            if (cuts.isEmpty() && !(join && now != null && Edits.countIn(work, now[0], now[1]) > 1)) return null;
+            for (int i = cuts.size() - 1; i >= 0; i--) {
+                Edits.rippleDeleteTrack(work, cuts.get(i)[0], cuts.get(i)[1]);
+                removed[0] += cuts.get(i)[1] - cuts.get(i)[0];
             }
-            final List<Dynamics.Span> fs = spans;
-            final String fe = err;
-            runOnUiThread(() -> {
-                card.dismiss();
-                if (fe != null) { Dialogs.message(this, "ما زبطت", fe); return; }
-                if (fs == null) return;
-                Track live = trackById(g.track.id);
-                if (live == null) return;
-                long half = Math.round(keepSec * SR / 2);
-                List<long[]> cuts = new ArrayList<>();
-                for (Dynamics.Span s : fs) {
-                    long a = s.start + half, b = s.end - half;
-                    if (b - a >= SR / 20) cuts.add(new long[]{a, b});
-                }
-                if (cuts.isEmpty()) { Dialogs.toast(this, "ما لقيت فراغات طويلة"); return; }
-                history.save(project);
-                long removed = 0;
-                for (int i = cuts.size() - 1; i >= 0; i--) {
-                    Edits.rippleDeleteTrack(live, cuts.get(i)[0], cuts.get(i)[1]);
-                    removed += cuts.get(i)[1] - cuts.get(i)[0];
-                }
-                int count = cuts.size();
-                if (timeline.hasRange()) timeline.selB = Math.max(timeline.selA, timeline.selB - removed);
-                timeline.selectedClipId = null;
-                afterEdit(true);
-                Dialogs.toast(this, "شلت " + count + " فراغ (" + fmtSec(removed / (float) SR) + "). تقدر تتراجع ↶");
-            });
-        });
+            if (join) {
+                long[] sp = Edits.spanOf(work, g.from, g.to - removed[0]);
+                if (sp != null && Edits.countIn(work, sp[0], sp[1]) > 1)
+                    FxRunner.join(work, sp[0], sp[1], sources, f -> p.update(share + f * (1 - share)));
+            }
+            return "";
+        }, id -> {
+            Edits.followCuts(project, trackById(g.track.id), cuts);
+            if (g.scope == RANGE) timeline.selB = Math.max(timeline.selA, timeline.selB - removed[0]);
+            else timeline.clearRange();
+            timeline.selectedClipId = null;
+            joined[0] = true;
+        }, () -> cuts.isEmpty() ? (joined[0] ? "ما فيه فراغات طويلة، ودمجت القطع" : "ما لقيت فراغات طويلة")
+                : "شلت " + cuts.size() + " فراغ (" + fmtSec(removed[0] / (float) SR) + ")" + (join ? " ودمجت الصوت" : ""));
     }
 
     // ---- improving
@@ -1641,7 +1963,7 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         final int[] mode = {0};
         box.addView(Dialogs.chips(this, new String[]{"‎−16 LUFS", "‎−14 LUFS", "ذروة ‎−1 dB"}, 0, i -> mode[0] = i));
         box.addView(Dialogs.note(this, "‎−16 LUFS مناسب للكلام والبودكاست، و‎−14 LUFS نفس مستوى يوتيوب. «الذروة» يرفع لين أعلى نقطة توصل ‎−1 dB."));
-        Dialogs.panel(this, "توحيد مستوى الصوت", box, "تطبيق", () -> runNormalize(g, mode[0]), "إغلاق", null);
+        toolPanel = Dialogs.panel(this, "توحيد مستوى الصوت", box, "تطبيق", () -> runNormalize(g, mode[0]), "إغلاق", null);
     }
 
     private void runNormalize(Target g, int mode) {
@@ -1671,7 +1993,7 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
                     if (c == null) return;
                     history.save(project);
                     c.gainDb += d;
-                } else if (!timeline.hasRange()) {
+                } else if (g.scope == WHOLE) {
                     history.save(project);
                     live.gainDb = d;
                 } else {
@@ -1681,7 +2003,7 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
                 afterEdit(true);
                 String msg = "غيّرت المستوى " + fmtDb(d);
                 if (overPeak) msg += " (القمم العالية تنضبط تلقائيًا وقت التصدير)";
-                Dialogs.toast(this, msg);
+                snack(msg);
             });
         });
     }
@@ -2214,7 +2536,7 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
             prefs.chain(cfg.toJson());
         };
         final Dialog[] d = new Dialog[1];
-        d[0] = Dialogs.panel(this, "سلسلة القناة", box, "طبّق الحين", () -> {
+        d[0] = toolPanel = Dialogs.panel(this, "سلسلة القناة", box, "طبّق الحين", () -> {
             read.run();
             if (cfg.steps() == 0) { Dialogs.toast(this, "شغّل أداة وحدة على الأقل"); return; }
             if (cfg.silence) videoGuard("«إزالة الصمت» في السلسلة", null, () -> runChain(g, cfg));
@@ -2233,6 +2555,7 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         final NoiseReduce.Profile printForChain = project.noiseProfile == null ? null : new NoiseReduce.Profile(project.noiseProfile.clone());
         worker.execute(() -> {
             Track work = g.snapshot.copy();
+            final List<long[]> cuts = new ArrayList<>();
             long from = g.from, to = g.to;
             String err = null;
             int total = cfg.steps(), done = 0;
@@ -2250,13 +2573,13 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
                     final int k = done++;
                     List<Dynamics.Span> spans = FxRunner.findSilence(work, from, to, thr, Math.max(cfg.silenceMin, cfg.silenceKeep + 0.05f), sources,
                             f -> { card.update((k + f) / total); return !cancelled.get(); });
-                    long half = Math.round(cfg.silenceKeep * SR / 2);
-                    for (int i = spans.size() - 1; i >= 0; i--) {
-                        long a = spans.get(i).start + half, b = spans.get(i).end - half;
-                        if (b - a < SR / 20) continue;
-                        Edits.rippleDeleteTrack(work, a, b);
-                        to -= b - a;
+                    cuts.addAll(cutsFor(spans, cfg.silenceKeep));
+                    for (int i = cuts.size() - 1; i >= 0; i--) {
+                        Edits.rippleDeleteTrack(work, cuts.get(i)[0], cuts.get(i)[1]);
+                        to -= cuts.get(i)[1] - cuts.get(i)[0];
                     }
+                    // Leave one clip, not many pieces, even when no other step follows.
+                    if (Edits.countIn(work, from, to) > 1) FxRunner.join(work, from, to, sources, f -> !cancelled.get());
                 }
                 if (cfg.deess) {
                     float[] sample = FxRunner.render(work, from, (int) Math.min(to - from, 30L * SR), sources);
@@ -2304,10 +2627,11 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
                 live.clips.clear();
                 live.clips.addAll(work.clips);
                 live.sort();
-                if (timeline.hasRange()) timeline.selB = newTo;
+                Edits.followCuts(project, live, cuts);
+                if (g.scope == RANGE) timeline.selB = newTo; else timeline.clearRange();
                 timeline.selectedClipId = null;
                 afterEdit(true);
-                Dialogs.toast(this, "خلصت السلسلة ✓  (تقدر تتراجع ↶)");
+                snack("خلصت السلسلة ✓");
             });
         });
     }
@@ -2355,7 +2679,9 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
 
     // ------------------------------------------------------------------ import
 
-    private void pickImport() {
+    private void pickImport() { pickAudio(REQ_IMPORT); }
+
+    private void pickAudio(int request) {
         if (engine.isBusy()) engine.stop();
         Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         i.addCategory(Intent.CATEGORY_OPENABLE);
@@ -2363,7 +2689,7 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         i.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"audio/*", "video/*"});
         i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
         try {
-            startActivityForResult(i, REQ_IMPORT);
+            startActivityForResult(i, request);
         } catch (RuntimeException e) {
             Dialogs.message(this, "استيراد", "ما لقيت تطبيق لاختيار الملفات.");
         }
@@ -2372,12 +2698,13 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
     @Override
     protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
-        if (req != REQ_IMPORT || res != RESULT_OK || data == null) return;
+        if (req != REQ_IMPORT && req != REQ_SFX || res != RESULT_OK || data == null) return;
         List<Uri> uris = new ArrayList<>();
         if (data.getClipData() != null) {
             for (int i = 0; i < data.getClipData().getItemCount(); i++) uris.add(data.getClipData().getItemAt(i).getUri());
         } else if (data.getData() != null) uris.add(data.getData());
         if (uris.isEmpty()) return;
+        if (req == REQ_SFX) { addSfxFiles(uris); return; }
         if (uris.size() == 1) { runImport(uris, false); return; }
         final int[] choice = {0};
         LinearLayout box = new LinearLayout(this);

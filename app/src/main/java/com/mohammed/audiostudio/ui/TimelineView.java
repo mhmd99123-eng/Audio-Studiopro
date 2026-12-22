@@ -182,8 +182,13 @@ public final class TimelineView extends View {
     public void follow(long pos) {
         if (touching || getWidth() == 0) return;
         float x = xOf(pos);
-        if (x > getWidth() - Theme.dpf(getContext(), 40) || x < headerW) {
-            viewStart = Math.max(0, pos - visibleSpan() * 0.2);
+        double hold = visibleSpan() * 0.6;
+        // The playhead walks to a bit past the middle, then stays there while the sound glides under it.
+        if (x < headerW || x > getWidth()) viewStart = Math.max(0, pos - visibleSpan() * 0.2);
+        else if (pos - viewStart > hold) {
+            double gap = pos - hold - viewStart;
+            // Catch up softly when the playhead starts further right than that.
+            viewStart += gap < spp * Theme.dpf(getContext(), 6) ? gap : gap * 0.12;
         }
         invalidate();
     }
@@ -589,7 +594,7 @@ public final class TimelineView extends View {
                 if (t.bpm > 0) tag += "  " + Math.round(t.bpm * t.tempo);
                 c.drawText(tag, pad, top + pad + text.getTextSize() + small.getTextSize() + Theme.dpf(getContext(), 4), small);
             }
-            if (i == selectedTrack) {
+            if (i == selectedTrack && !t.sfx) {
                 paint.setColor(t.id.equals(recTrack) ? Theme.RED : Theme.ACCENT);
                 Icons.draw(c, Icons.MIC, headerW - pad - Theme.dpf(getContext(), 7), top + pad + text.getTextSize() * 0.6f, Theme.dpf(getContext(), 15), paint);
             }
@@ -676,7 +681,13 @@ public final class TimelineView extends View {
         c.drawRect(0, 0, headerW, rulerH, paint);
         small.setColor(Theme.TEXT3);
         small.setTextAlign(Paint.Align.CENTER);
-        c.drawText("الوقت", headerW / 2, rulerH / 2 + small.getTextSize() / 3, small);
+        // Tap here to see the whole project again.
+        float fw = Theme.dpf(getContext(), 34);
+        r.set(headerW / 2 - fw, Theme.dpf(getContext(), 5), headerW / 2 + fw, rulerH - Theme.dpf(getContext(), 5));
+        paint.setColor(Theme.SURFACE2);
+        c.drawRoundRect(r, Theme.dpf(getContext(), 10), Theme.dpf(getContext(), 10), paint);
+        small.setColor(Theme.TEXT2);
+        c.drawText("عرض الكل", headerW / 2, rulerH / 2 + small.getTextSize() / 3, small);
     }
 
     // ------------------------------------------------------------------ touch
@@ -921,7 +932,7 @@ public final class TimelineView extends View {
     private void tap(float x, float y) {
         Project p = host.project();
         if (y < rulerH) {
-            if (x < headerW) return;
+            if (x < headerW) { zoomToFit(); return; }
             com.mohammed.audiostudio.model.Marker hit = null;
             float best = Float.MAX_VALUE;
             float near = Theme.dpf(getContext(), 10), flag = Theme.dpf(getContext(), 60);

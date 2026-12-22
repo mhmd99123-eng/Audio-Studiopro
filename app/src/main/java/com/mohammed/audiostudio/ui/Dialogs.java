@@ -78,8 +78,13 @@ public final class Dialogs {
             w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
             w.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT);
             w.setDimAmount(0.6f);
+            w.setWindowAnimations(0);
         }
         d.show();
+        card.setScaleX(0.96f);
+        card.setScaleY(0.96f);
+        card.setAlpha(0f);
+        card.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(140).setInterpolator(new android.view.animation.DecelerateInterpolator());
         return d;
     }
 
@@ -89,7 +94,7 @@ public final class Dialogs {
         int ph = Theme.dp(a, 20), pv = Theme.dp(a, 11);
         b.setPadding(ph, pv, ph, pv);
         b.setMinWidth(Theme.dp(a, 88));
-        b.setBackground(primary ? Theme.rounded(Theme.ACCENT, Theme.dpf(a, 14)) : Theme.rounded(Theme.SURFACE2, Theme.dpf(a, 14)));
+        b.setBackground(Theme.pressable(Theme.rounded(primary ? Theme.ACCENT : Theme.SURFACE2, Theme.dpf(a, 14)), Theme.dpf(a, 14)));
         b.setOnClickListener(v -> onClick.run());
         return b;
     }
@@ -193,6 +198,61 @@ public final class Dialogs {
     /** Bottom sheet with large, clear rows. */
     public static Dialog sheet(Activity a, String title, List<Item> items) {
         Dialog d = new Dialog(a);
+        ScrollView sv = new ScrollView(a);
+        sv.addView(rows(a, items, d));
+        showSheet(a, d, title, sv, false);
+        return d;
+    }
+
+    /**
+     * Bottom sheet with tabs. The sheet keeps its height when the tab changes, so nothing jumps.
+     * @param onTab told which tab is open (to open the same one next time), or null
+     */
+    public static Dialog tabs(Activity a, String title, String[] names, List<List<Item>> pages, int open, Consumer<Integer> onTab) {
+        Dialog d = new Dialog(a);
+        LinearLayout box = new LinearLayout(a);
+        box.setOrientation(LinearLayout.VERTICAL);
+        ScrollView sv = new ScrollView(a);
+        int start = Math.max(0, Math.min(names.length - 1, open));
+        Consumer<Integer> show = i -> {
+            sv.removeAllViews();
+            sv.addView(rows(a, pages.get(i), d));
+            sv.scrollTo(0, 0);
+            if (onTab != null) onTab.accept(i);
+        };
+        box.addView(tabRow(a, names, start, show));
+        box.addView(sv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        show.accept(start);
+        showSheet(a, d, title, box, true);
+        return d;
+    }
+
+    /** A row of tabs that scrolls sideways when it does not fit. */
+    public static View tabRow(Activity a, String[] names, int selected, Consumer<Integer> onPick) {
+        android.widget.HorizontalScrollView hs = new android.widget.HorizontalScrollView(a);
+        hs.setHorizontalScrollBarEnabled(false);
+        hs.addView(chips(a, names, selected, onPick));
+        hs.setPadding(0, 0, 0, Theme.dp(a, 12));
+        return hs;
+    }
+
+    private static View rows(Activity a, List<Item> items, Dialog d) {
+        LinearLayout list = new LinearLayout(a);
+        list.setOrientation(LinearLayout.VERTICAL);
+        for (Item it : items) {
+            if (it.action == null) {
+                TextView h = Theme.text(a, it.title, 13, Theme.TEXT3, true);
+                h.setPadding(Theme.dp(a, 6), Theme.dp(a, 10), 0, Theme.dp(a, 6));
+                list.addView(h);
+                continue;
+            }
+            list.addView(row(a, it, () -> { d.dismiss(); it.action.run(); }));
+        }
+        return list;
+    }
+
+    /** Show content as a bottom sheet that slides up. tall = a fixed part of the screen height. */
+    public static void showSheet(Activity a, Dialog d, String title, View content, boolean tall) {
         d.requestWindowFeature(Window.FEATURE_NO_TITLE);
         LinearLayout card = new LinearLayout(a);
         card.setOrientation(LinearLayout.VERTICAL);
@@ -215,20 +275,9 @@ public final class Dialogs {
             t.setPadding(Theme.dp(a, 4), 0, 0, Theme.dp(a, 8));
             card.addView(t);
         }
-        LinearLayout list = new LinearLayout(a);
-        list.setOrientation(LinearLayout.VERTICAL);
-        for (Item it : items) {
-            if (it.action == null) {
-                TextView h = Theme.text(a, it.title, 13, Theme.TEXT3, true);
-                h.setPadding(Theme.dp(a, 6), Theme.dp(a, 10), 0, Theme.dp(a, 6));
-                list.addView(h);
-                continue;
-            }
-            list.addView(row(a, it, () -> { d.dismiss(); it.action.run(); }));
-        }
-        ScrollView sv = new ScrollView(a);
-        sv.addView(list);
-        card.addView(sv);
+        if (tall) card.addView(content, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                Math.round(a.getResources().getDisplayMetrics().heightPixels * 0.56f)));
+        else card.addView(content);
         d.setContentView(card);
         Window w = d.getWindow();
         if (w != null) {
@@ -236,9 +285,12 @@ public final class Dialogs {
             w.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT);
             w.setGravity(Gravity.BOTTOM);
             w.setDimAmount(0.55f);
+            w.setWindowAnimations(0);
         }
         d.show();
-        return d;
+        card.setTranslationY(Theme.dpf(a, 90));
+        card.setAlpha(0f);
+        card.animate().translationY(0).alpha(1f).setDuration(190).setInterpolator(new android.view.animation.DecelerateInterpolator(1.6f));
     }
 
     private static View row(Activity a, Item it, Runnable click) {
@@ -247,7 +299,7 @@ public final class Dialogs {
         row.setGravity(Gravity.CENTER_VERTICAL);
         int p = Theme.dp(a, 10);
         row.setPadding(p, p, p, p);
-        row.setBackground(Theme.rounded(Theme.SURFACE2, Theme.dpf(a, 16)));
+        row.setBackground(Theme.pressable(Theme.rounded(Theme.SURFACE2, Theme.dpf(a, 16)), Theme.dpf(a, 16)));
         IconButton icon = new IconButton(a, it.icon, null).color(it.color).background(Theme.alpha(it.color, 0.16f)).scale(0.5f);
         icon.setClickable(false);
         row.addView(icon, new LinearLayout.LayoutParams(Theme.dp(a, 46), Theme.dp(a, 46)));
@@ -331,6 +383,7 @@ public final class Dialogs {
             views[i] = c;
             c.setOnClickListener(v -> {
                 for (int k = 0; k < views.length; k++) styleChip(a, views[k], k == idx);
+                v.requestRectangleOnScreen(new android.graphics.Rect(0, 0, v.getWidth(), v.getHeight()));
                 onPick.accept(idx);
             });
             styleChip(a, c, i == selected);

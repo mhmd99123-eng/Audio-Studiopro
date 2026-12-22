@@ -139,6 +139,12 @@ public final class FxRunner {
         return best;
     }
 
+    /** Turn everything in [from, to) of the track into one clip. The sound stays exactly the same. */
+    public static Clip join(Track track, long from, long to, Sources sources, Progress progress) throws IOException {
+        String src = process(track, from, to, 0, new com.mohammed.audiostudio.dsp.Dynamics.Gain(0f), sources, progress);
+        return replace(track, from, to, src);
+    }
+
     /** Replace [from, to) of the track by a processed source whose length differs. */
     public static Clip replaceStretch(Track track, long from, long to, String sourceId, long newLength) {
         Clip c = new Clip();
