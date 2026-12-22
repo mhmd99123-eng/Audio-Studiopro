@@ -218,7 +218,7 @@ public final class TimelineView extends View {
     private float maxScrollY() { return Math.max(0, lanesEnd + addH - getHeight()); }
 
     /** The last moment the playhead can go to. */
-    private long lastPos() {
+    public long lastPos() {
         long e = host.project().duration();
         for (Track t : host.project().tracks) if (!t.click) e = Math.max(e, t.end());
         if (dragClip != null) e = Math.max(e, dragClip.end()) + sr * 20L;
@@ -764,7 +764,7 @@ public final class TimelineView extends View {
         paint.setColor(Theme.alpha(Theme.TEXT, 0.10f));
         c.drawRoundRect(r, 7 * d, 7 * d, paint);
         need(bins);
-        float hx = (float) (ox + shown / total * ow);
+        float hx = (float) (ox + Math.min(1, shown / total) * ow);
         int nb = 0, na = 0;
         for (int i = 0; i < bins; i++) {
             float x = ox + (i + 0.5f) * step, v = Math.max(0.3f * d, map[i] * (mapH / 2 - 7 * d));
@@ -777,7 +777,7 @@ public final class TimelineView extends View {
         c.drawLines(ahead, 0, na, wave);
         if (hasRange()) {
             paint.setColor(Theme.alpha(Theme.TEXT, 0.25f));
-            c.drawRect(ox + (float) selA / total * ow, mapTop + 3 * d, ox + (float) selB / total * ow, mapTop + mapH - 3 * d, paint);
+            c.drawRect(ox + Math.min(1f, (float) selA / total) * ow, mapTop + 3 * d, ox + Math.min(1f, (float) selB / total) * ow, mapTop + mapH - 3 * d, paint);
         }
         paint.setColor(Theme.TEXT);
         r.set(hx - 1 * d, mapTop + 2 * d, hx + 1 * d, mapTop + mapH - 2 * d);

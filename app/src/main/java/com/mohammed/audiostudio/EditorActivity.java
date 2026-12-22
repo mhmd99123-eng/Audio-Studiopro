@@ -264,7 +264,7 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
             t.setIncludeFontPadding(false);
             clock.addView(t);
         }
-        info.addView(clock);
+        info.addView(clock, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         FrameLayout line = new FrameLayout(this);
         hint = Theme.text(this, "", 13, Theme.TEXT2, false);
         hint.setGravity(Gravity.CENTER);
@@ -279,12 +279,12 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         micIcon.setClickable(false);
         micChip.addView(micIcon, new LinearLayout.LayoutParams(Theme.dp(this, 20), Theme.dp(this, 20)));
         micText = Theme.text(this, "", 13, Theme.TEXT2, false);
-        micText.setPaddingRelative(Theme.dp(this, 4), 0, 0, 0);
+        micText.setPadding(0, 0, Theme.dp(this, 4), 0);
         micChip.addView(micText);
         micChip.setOnClickListener(v -> micSheet());
         line.addView(micChip, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER));
         LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Theme.dp(this, 30));
-        llp.topMargin = Theme.dp(this, 6);
+        llp.topMargin = Theme.dp(this, 2);
         info.addView(line, llp);
         meter = new LevelMeter(this);
         meter.setVisibility(View.INVISIBLE);
@@ -667,7 +667,7 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
 
     @Override
     public void onSeek(long pos) {
-        pos = Math.max(0, pos);
+        pos = Math.max(0, Math.min(pos, timeline.lastPos()));
         AudioEngine.State st = engine.state();
         if (st == AudioEngine.State.RECORDING) return;
         if (st == AudioEngine.State.PLAYING) {
@@ -703,6 +703,8 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
     public void afterEdit(boolean structural) {
         hideSnack();
         engine.projectChanged(project);
+        // The sound may have become shorter: do not leave the playhead after its end.
+        if (!engine.isBusy() && engine.position() > timeline.lastPos()) engine.seek(timeline.lastPos());
         save();
         updateUi();
     }
@@ -863,7 +865,7 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
             dot.setBackground(Theme.rounded(Theme.trackColor(project, i), Theme.dpf(this, 5)));
             head.addView(dot, new LinearLayout.LayoutParams(Theme.dp(this, 10), Theme.dp(this, 10)));
             TextView name = Theme.text(this, t.name, 15, Theme.TEXT, true);
-            name.setPadding(Theme.dp(this, 8), 0, 0, 0);
+            name.setPadding(0, 0, Theme.dp(this, 8), 0);
             head.addView(name, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
             head.addView(toggle("M", t.mute, Theme.AMBER, v -> { t.mute = v; engine.projectChanged(project); timeline.invalidate(); }));
             head.addView(toggle("S", t.solo, Theme.GREEN, v -> { t.solo = v; engine.projectChanged(project); timeline.invalidate(); }));
@@ -876,7 +878,7 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
             lp.bottomMargin = Theme.dp(this, 8);
             box.addView(card, lp);
         }
-        box.addView(Dialogs.note(this, "M كتم، S انفراد، «خفض» يخلي المسار ينخفض لحاله وقت ما تتكلم (للموسيقى). اضغط ▶ وأنت تعدّل عشان تسمع التغيير."));
+        box.addView(Dialogs.note(this, "\u200F«M» كتم، «S» انفراد، و«خفض» يخلي المسار ينخفض لحاله وقت ما تتكلم (للموسيقى). اضغط ▶ وأنت تعدّل عشان تسمع التغيير."));
         Dialog d = Dialogs.dock(this, "الميكسر", null, box, null, "تم", null, null, null);
         d.setOnDismissListener(x -> {
             try {

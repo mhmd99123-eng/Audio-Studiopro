@@ -38,7 +38,7 @@ def proj():
     return json.loads(sh('run-as',PKG,'cat','files/projects/demo/project.json'))
 def clips(): return [(t['name'],len(t['clips']),t.get('sfx',False)) for t in proj()['tracks']]
 def main():
-    sh('wm','size','1080x2316'); sh('wm','density','450'); time.sleep(2)
+    sh('wm','density','450'); time.sleep(2)
     say(adb('install','-r','-g','app/build/outputs/apk/debug/app-debug.apk'))
     # a "voice": words with pauses
     random.seed(1); x=[]
@@ -90,11 +90,14 @@ def main():
     # open effects lane by tapping it, pick the clip and move it with a long press
     full=b[3]-b[1]; free=full/den-74-50-(28+7)-7; tall=min(208,max(124,free)); fxy=T+int((74+tall+7+14)*den); xy(300,fxy); shot('20_fx_open')
     body=T+int((74+28+7+32+50)*den)
-    c0=st(); tap('البداية'); time.sleep(.6); xy(400,T+int(23*den)); 
+    c0=st(); tap('البداية'); time.sleep(.6); xy(545,T+int(23*den)); 
     sh('input','keyevent','0'); shot('21_fx_view')
-    sh('input','motionevent','DOWN','560',str(body)); time.sleep(.9); 
-    for k in range(560,820,20): sh('input','motionevent','MOVE',str(k),str(body))
-    shot('22_moving'); sh('input','motionevent','UP','820',str(body)); time.sleep(1); say('moved',c0,st())
+    sh('input','motionevent','DOWN','600',str(body)); time.sleep(.9); 
+    for k in range(600,860,20): sh('input','motionevent','MOVE',str(k),str(body))
+    shot('22_moving'); sh('input','motionevent','UP','860',str(body)); time.sleep(1); say('moved',c0,st())
+    vy=T+int((74+14)*den); xy(300,vy); xy(300,T+int(23*den)); tap('تقسيم',wait=1); tap('تم'); xy(700,T+int(23*den)); tap('تقسيم',wait=1); tap('تم'); say('split',clips(),st()); xy(600,T+int(23*den))
+    vb=T+int((74+32+60)*den); sh('input','motionevent','DOWN','560',str(vb)); time.sleep(.9); sh('input','motionevent','MOVE','500',str(vb)); shot('22b_reorder'); sh('input','motionevent','MOVE','330',str(vb)); sh('input','motionevent','UP','330',str(vb)); time.sleep(1); say('reordered',st()); tap('تراجع')
+    if find('تم'): tap('تم')
     tap('تسجيل',wait=4); shot('23_recording'); tap('تسجيل',wait=2); shot('24_after'); say('take',clips())
     tap('تراجع'); tap('تصدير',wait=1.5); shot('25_export'); tap('إغلاق'); 
     tap('رجوع',wait=2); shot('26_home_after'); sh('input','swipe','500','2000','500','700','300'); time.sleep(1); shot('27_home_scrolled')

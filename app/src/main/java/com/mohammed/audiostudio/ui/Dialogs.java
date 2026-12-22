@@ -119,7 +119,7 @@ public final class Dialogs {
         head.setGravity(Gravity.CENTER_VERTICAL);
         head.addView(Theme.text(a, title, 18, Theme.TEXT, true));
         if (status != null) {
-            status.setPaddingRelative(Theme.dp(a, 10), 0, 0, 0);
+            status.setPadding(0, 0, Theme.dp(a, 10), 0);
             status.setSingleLine(true);
             head.addView(status, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         } else head.addView(new View(a), new LinearLayout.LayoutParams(0, 1, 1f));
@@ -317,7 +317,7 @@ public final class Dialogs {
         for (Item it : items) {
             if (it.action == null) {
                 TextView h = Theme.text(a, it.title, 13, Theme.TEXT3, true);
-                h.setPadding(Theme.dp(a, 6), Theme.dp(a, 10), 0, Theme.dp(a, 6));
+                h.setPadding(0, Theme.dp(a, 10), Theme.dp(a, 6), Theme.dp(a, 6));
                 list.addView(h);
                 continue;
             }
@@ -347,7 +347,7 @@ public final class Dialogs {
         card.addView(grab, glp);
         if (title != null) {
             TextView t = Theme.text(a, title, 18, Theme.TEXT, true);
-            t.setPadding(Theme.dp(a, 4), 0, 0, Theme.dp(a, 8));
+            t.setPadding(0, 0, Theme.dp(a, 4), Theme.dp(a, 8));
             card.addView(t);
         }
         if (tall) card.addView(content, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
@@ -381,7 +381,7 @@ public final class Dialogs {
         row.addView(icon, new LinearLayout.LayoutParams(Theme.dp(a, 46), Theme.dp(a, 46)));
         LinearLayout texts = new LinearLayout(a);
         texts.setOrientation(LinearLayout.VERTICAL);
-        texts.setPadding(Theme.dp(a, 12), 0, 0, 0);
+        texts.setPadding(0, 0, Theme.dp(a, 12), 0);
         texts.addView(Theme.text(a, it.title, 16, Theme.TEXT, true));
         if (it.subtitle != null) texts.addView(Theme.text(a, it.subtitle, 12.5f, Theme.TEXT2, false));
         row.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));

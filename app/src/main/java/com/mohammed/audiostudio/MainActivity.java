@@ -148,7 +148,7 @@ public final class MainActivity extends Activity {
         card.addView(ic, new LinearLayout.LayoutParams(Theme.dp(this, 24), Theme.dp(this, 24)));
         TextView t = Theme.text(this, label, 15, Theme.TEXT, true);
         t.setSingleLine(true);
-        t.setPaddingRelative(Theme.dp(this, 10), 0, 0, 0);
+        t.setPadding(0, 0, Theme.dp(this, 10), 0);
         card.addView(t);
         card.setOnClickListener(v -> click.run());
         return card;
@@ -232,7 +232,7 @@ public final class MainActivity extends Activity {
             dot.setClickable(false);
             rec.addView(dot, new LinearLayout.LayoutParams(Theme.dp(this, 36), Theme.dp(this, 36)));
             TextView tv = Theme.text(this, "يسجّل الحين في «" + live.project.name + "» — اضغط للرجوع", 15, Theme.TEXT, true);
-            tv.setPadding(Theme.dp(this, 8), 0, 0, 0);
+            tv.setPadding(0, 0, Theme.dp(this, 8), 0);
             rec.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
             rec.setOnClickListener(v -> open(live.project.id));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -328,7 +328,7 @@ public final class MainActivity extends Activity {
         close.setOnClickListener(v -> setPicking(false));
         pickBar.addView(close, new LinearLayout.LayoutParams(Theme.dp(this, 44), Theme.dp(this, 44)));
         pickCount = Theme.text(this, "", 16, Theme.TEXT, true);
-        pickCount.setPadding(Theme.dp(this, 6), 0, 0, 0);
+        pickCount.setPadding(0, 0, Theme.dp(this, 6), 0);
         pickBar.addView(pickCount, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         TextView all = Theme.text(this, "تحديد الكل", 14, Theme.ACCENT, true);
         int bp = Theme.dp(this, 10);
