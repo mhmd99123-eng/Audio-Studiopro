@@ -193,7 +193,7 @@ public final class TimelineView extends View {
         int n = p.tracks.size();
         if (laneY.length != n) { laneY = new float[n]; laneHt = new float[n]; laneF = new float[n]; }
         float free = getHeight() - lanesTop - addH - (n - 1) * (thinH + gapH) - gapH;
-        float tall = (float) clamp(free, 124 * d, 256 * d);
+        float tall = (float) clamp(free, 124 * d, 232 * d);
         boolean moving = false;
         float k = dt <= 0 ? 0 : (float) (1 - Math.exp(-dt * 16));
         float sum = 0;
@@ -219,9 +219,14 @@ public final class TimelineView extends View {
 
     /** The last moment the playhead can go to. */
     public long lastPos() {
+        long e = projectEnd();
+        if (dragClip != null) e = Math.max(e, dragClip.end()) + sr * 20L;
+        return e;
+    }
+
+    private long projectEnd() {
         long e = host.project().duration();
         for (Track t : host.project().tracks) if (!t.click) e = Math.max(e, t.end());
-        if (dragClip != null) e = Math.max(e, dragClip.end()) + sr * 20L;
         return e;
     }
 
@@ -324,6 +329,7 @@ public final class TimelineView extends View {
         boolean more = followPlayhead(dt == 0.1f && !eng.isBusy() ? 0.016f : dt);
         more |= layoutLanes(dt == 0.1f ? 0.016f : dt);
         more |= edgeScroll();
+        keepBackGestureAway();
         lastFrame = now;
         if (more) postInvalidateOnAnimation();
 
@@ -370,6 +376,21 @@ public final class TimelineView extends View {
         r.set(px - 5 * d, pt - 3 * d, px + 5 * d, pt + 7 * d);
         c.drawRoundRect(r, 3.5f * d, 3.5f * d, paint);
         if (mode == Mode.MOVE && dragClip != null) drawMoveLabel(c, bodyTop(dragTrackTo));
+    }
+
+    private final android.graphics.Rect noBack = new android.graphics.Rect();
+
+    /**
+     * Dragging a handle or the sound from the side of the screen must not count as Android's
+     * "back" swipe. The system allows 200 dp for this, so it covers the open track.
+     */
+    private void keepBackGestureAway() {
+        if (selectedTrack < 0 || selectedTrack >= laneY.length) return;
+        int bottom = Math.round(Math.min(getHeight(), bodyBottom(selectedTrack)));
+        int top = Math.round(Math.max(lanesTop, Math.max(bodyTop(selectedTrack), bottom - 198 * d)));
+        if (noBack.top == top && noBack.bottom == bottom && noBack.right == getWidth() || bottom <= top) return;
+        noBack.set(0, top, getWidth(), bottom);
+        setSystemGestureExclusionRects(java.util.Collections.singletonList(new android.graphics.Rect(noBack)));
     }
 
     private void drawLane(Canvas c, Project p, AudioEngine eng, int i, String recTrack) {
@@ -752,7 +773,7 @@ public final class TimelineView extends View {
         paint.setStyle(Paint.Style.FILL);
         paint.setColor(Theme.SURFACE);
         c.drawRoundRect(r, 10 * d, 10 * d, paint);
-        long total = lastPos();
+        long total = projectEnd();
         if (total <= 0) return;
         float step = 3 * d;
         int bins = (int) ((mw - 16 * d) / step);
@@ -805,7 +826,7 @@ public final class TimelineView extends View {
     private void jumpFromMap(float x) {
         float step = 3 * d;
         float ox = mapLeft() + 8 * d, ow = (int) ((mapWidth() - 16 * d) / step) * step;
-        scrubTo(clamp((x - ox) / ow, 0, 1) * lastPos());
+        scrubTo(clamp((x - ox) / ow, 0, 1) * projectEnd());
     }
 
     // ------------------------------------------------------------------ touch
