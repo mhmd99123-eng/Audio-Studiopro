@@ -957,7 +957,8 @@ public final class TimelineView extends View {
                 && mode != Mode.SEL_A && mode != Mode.SEL_B) return false;
         float zone = 34 * d;
         int dir = lastX > getWidth() - zone ? 1 : lastX < zone ? -1 : 0;
-        if (dir == 0) return false;
+        // Only when the finger went towards the side: a handle can start there.
+        if (dir == 0 || dir * (lastX - downX) < touchSlop) return false;
         if (tiles) roX0 -= dir * 6 * d;
         else scrubTo(host.engine().position() + dir * 6 * d * spp);
         drag(lastX, lastY);
