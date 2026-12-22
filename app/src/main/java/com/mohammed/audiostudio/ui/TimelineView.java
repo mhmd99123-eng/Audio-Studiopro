@@ -3,7 +3,6 @@ package com.mohammed.audiostudio.ui;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
-import android.graphics.Path;
 import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.view.GestureDetector;
@@ -22,7 +21,11 @@ import com.mohammed.audiostudio.model.Edits;
 import com.mohammed.audiostudio.model.Project;
 import com.mohammed.audiostudio.model.Track;
 
-/** Multi-track timeline: ruler, track headers, clips with waveforms, selection and playhead. */
+/**
+ * Multi-track timeline. The playhead stays in the middle and the sound moves under it. The track
+ * that was tapped is tall and has the tools; the others shrink to thin lines. A strip on top
+ * shows the whole project and jumps anywhere in it.
+ */
 public final class TimelineView extends View {
 
     public interface Host {
@@ -45,25 +48,38 @@ public final class TimelineView extends View {
         void onScrubEnd();
     }
 
-    private enum Mode { NONE, PAN, MOVE, TRIM_L, TRIM_R, SELECT, SEL_A, SEL_B, SCRUB, ZOOM, SELECT_START, REORDER }
+    private enum Mode { NONE, SCRUB, VSCROLL, MAP, MOVE, TRIM_L, TRIM_R, SELECT, SEL_A, SEL_B, ZOOM, SELECT_START, REORDER }
 
     private final Host host;
     private final int sr = Project.SAMPLE_RATE;
-    private final float rulerH, laneH, headerW, addH, edgeZone, snapPx, touchSlop;
+    private final float d;           // one dp in pixels
+    private final float mapTop, mapH, rulerTop, rulerH, lanesTop, labelH, thinH, gapH, addH, edgeZone, snapPx, touchSlop;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint wave = new Paint();
+    private final Paint wave = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint small = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF r = new RectF();
-    private final Path path = new Path();
     private final GestureDetector gestures;
     private final ScaleGestureDetector scaler;
     private final OverScroller scroller;
 
     // View state
-    private double viewStart = 0;    // samples at the left edge of the lanes
+    private double shown;            // the moment under the playhead, moving smoothly
+    private double viewStart;        // samples at the left edge (negative near the beginning)
     private double spp = 400;        // samples per pixel
     private float scrollY = 0;
+    private long lastFrame;
+    private boolean flinging, scrubOpen;
+    private double flingFrom;
+
+    // Lanes: where each track is right now (heights glide when another track is tapped)
+    private final java.util.Map<String, Float> grown = new java.util.HashMap<>();
+    private float[] laneY = new float[0], laneHt = new float[0], laneF = new float[0];
+    private float lanesEnd;
+
+    // Overview strip
+    private float[] map;
+    private boolean mapDirty = true;
 
     // Selection state (public for the editor)
     public int selectedTrack = 0;
@@ -75,7 +91,6 @@ public final class TimelineView extends View {
     // Gesture state
     private Mode mode = Mode.NONE;
     private float downX, downY, lastX, lastY;
-    private boolean touching;
     private int dragTrackFrom, dragTrackTo;
     private Clip dragClip;           // working copy while moving or trimming
     private long dragGrabOffset;
@@ -85,27 +100,34 @@ public final class TimelineView extends View {
     private final float tileW, tileGap;
     private String roId;
     private int roFrom, roTo, roIndex, roOrigIndex;
-    private float roX0, roX, roY;
+    private float roX0, roX;
     private float[] rawBuf = new float[0];
 
     public TimelineView(Context c, Host host) {
         super(c);
         this.host = host;
-        rulerH = Theme.dpf(c, 30);
-        laneH = Theme.dpf(c, 92);
-        headerW = Theme.dpf(c, 84);
-        addH = Theme.dpf(c, 56);
-        edgeZone = Theme.dpf(c, 22);
-        snapPx = Theme.dpf(c, 12);
-        touchSlop = Theme.dpf(c, 8);
-        tileW = Theme.dpf(c, 66);
-        tileGap = Theme.dpf(c, 6);
+        d = Theme.dpf(c, 1);
+        mapTop = 8 * d;
+        mapH = 30 * d;
+        rulerTop = mapTop + mapH + 6 * d;
+        rulerH = 26 * d;
+        lanesTop = rulerTop + rulerH + 4 * d;
+        labelH = 32 * d;
+        thinH = 28 * d;
+        gapH = 7 * d;
+        addH = 50 * d;
+        edgeZone = 26 * d;
+        snapPx = 12 * d;
+        touchSlop = 8 * d;
+        tileW = 66 * d;
+        tileGap = 6 * d;
         text.setColor(Theme.TEXT);
-        text.setTextSize(Theme.dpf(c, 13));
+        text.setTextSize(13.5f * d);
         text.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         small.setColor(Theme.TEXT2);
-        small.setTextSize(Theme.dpf(c, 10));
-        wave.setStrokeWidth(1f);
+        small.setTextSize(11 * d);
+        wave.setStrokeCap(Paint.Cap.ROUND);
+        wave.setStyle(Paint.Style.STROKE);
         scroller = new OverScroller(c);
         setLayoutDirection(LAYOUT_DIRECTION_LTR);
         setHapticFeedbackEnabled(true);
@@ -118,92 +140,154 @@ public final class TimelineView extends View {
             @Override public void onLongPress(MotionEvent e) { longPress(e.getX(), e.getY()); }
 
             @Override public boolean onFling(MotionEvent a, MotionEvent b, float vx, float vy) {
-                if (mode != Mode.PAN) return false;
-                int startX = (int) (viewStart / spp);
-                scroller.fling(startX, (int) scrollY, (int) -vx, (int) -vy, 0, Integer.MAX_VALUE, 0, (int) maxScrollY());
+                if (mode != Mode.SCRUB || Math.abs(vx) < 300 * d) return false;
+                flinging = true;
+                flingFrom = host.engine().position();
+                scroller.fling(0, 0, (int) -vx, 0, Integer.MIN_VALUE / 2, Integer.MAX_VALUE / 2, 0, 0);
                 postInvalidateOnAnimation();
                 return true;
             }
         });
         gestures.setIsLongpressEnabled(true);
         scaler = new ScaleGestureDetector(c, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
-            @Override public boolean onScaleBegin(ScaleGestureDetector d) {
+            @Override public boolean onScaleBegin(ScaleGestureDetector g) {
                 mode = Mode.ZOOM;
                 cancelDrag();
                 return true;
             }
 
-            @Override public boolean onScale(ScaleGestureDetector d) {
-                double anchor = sampleAt(d.getFocusX());
-                spp = clamp(spp / d.getScaleFactor(), 2, 24000);
-                viewStart = Math.max(0, anchor - (d.getFocusX() - headerW) * spp);
+            @Override public boolean onScale(ScaleGestureDetector g) {
+                spp = clamp(spp / g.getScaleFactor(), 2, 24000);   // around the playhead
                 invalidate();
                 return true;
             }
         });
-        host.sources().setListener(id -> postInvalidate());
+        host.sources().setListener(id -> { mapDirty = true; postInvalidate(); });
     }
 
     // ------------------------------------------------------------------ geometry
 
-    private float xOf(long s) { return (float) (headerW + (s - viewStart) / spp); }
+    private float headX() { return getWidth() / 2f; }
 
-    private long sampleAt(float x) { return Math.max(0, Math.round(viewStart + (x - headerW) * spp)); }
+    private float xOf(long s) { return (float) ((s - viewStart) / spp); }
 
-    private float laneTop(int i) { return rulerH + i * laneH - scrollY; }
+    private long sampleAt(float x) { return Math.max(0, Math.round(viewStart + x * spp)); }
+
+    /** Audio part of a lane (without its title row). */
+    private float bodyTop(int i) { return laneY[i] + labelH * laneF[i]; }
+
+    private float bodyBottom(int i) { return laneY[i] + laneHt[i]; }
 
     private int trackAt(float y) {
-        if (y < rulerH) return -1;
-        int i = (int) Math.floor((y - rulerH + scrollY) / laneH);
-        return i >= 0 && i < host.project().tracks.size() ? i : -1;
+        if (y < lanesTop) return -1;
+        int n = Math.min(laneY.length, host.project().tracks.size());
+        for (int i = 0; i < n; i++) if (y >= laneY[i] - gapH / 2 && y < laneY[i] + laneHt[i] + gapH / 2) return i;
+        return -1;
     }
 
-    private boolean inAddRow(float y) {
-        float top = laneTop(host.project().tracks.size());
-        return y >= top && y < top + addH;
-    }
+    private boolean onBody(int i, float y) { return i >= 0 && y >= bodyTop(i) - 2 * d; }
 
-    private float maxScrollY() {
-        return Math.max(0, rulerH + host.project().tracks.size() * laneH + addH - getHeight());
-    }
-
-    public double visibleSpan() { return Math.max(1, (getWidth() - headerW) * spp); }
-
-    /** Fit the whole project (or 30 s when empty) into the view. */
-    public void zoomToFit() {
-        long d = Math.max(host.project().duration(), sr * 30L);
-        float w = Math.max(1, getWidth() - headerW);
-        spp = clamp(d * 1.08 / w, 2, 24000);
-        viewStart = 0;
-        invalidate();
-    }
-
-    /** Keep the playhead on screen while playing or recording. */
-    public void follow(long pos) {
-        if (touching || getWidth() == 0) return;
-        float x = xOf(pos);
-        double hold = visibleSpan() * 0.6;
-        // The playhead walks to a bit past the middle, then stays there while the sound glides under it.
-        if (x < headerW || x > getWidth()) viewStart = Math.max(0, pos - visibleSpan() * 0.2);
-        else if (pos - viewStart > hold) {
-            double gap = pos - hold - viewStart;
-            // Catch up softly when the playhead starts further right than that.
-            viewStart += gap < spp * Theme.dpf(getContext(), 6) ? gap : gap * 0.12;
+    /** Place the lanes. Heights move towards their goal by `dt` seconds. Returns true while moving. */
+    private boolean layoutLanes(float dt) {
+        Project p = host.project();
+        int n = p.tracks.size();
+        if (laneY.length != n) { laneY = new float[n]; laneHt = new float[n]; laneF = new float[n]; }
+        float free = getHeight() - lanesTop - addH - (n - 1) * (thinH + gapH) - gapH;
+        float tall = (float) clamp(free, 124 * d, 232 * d);
+        boolean moving = false;
+        float k = dt <= 0 ? 0 : (float) (1 - Math.exp(-dt * 16));
+        float sum = 0;
+        for (int i = 0; i < n; i++) {
+            String id = p.tracks.get(i).id;
+            float goal = i == selectedTrack ? 1f : 0f;
+            Float f = grown.get(id);
+            if (f == null) f = grown.isEmpty() || n == 1 ? goal : 0f;
+            if (Math.abs(goal - f) < 0.004f) f = goal; else { f += (goal - f) * k; moving = true; }
+            grown.put(id, f);
+            laneF[i] = f;
+            laneHt[i] = thinH + (tall - thinH) * f;
+            sum += laneHt[i] + gapH;
         }
+        lanesEnd = lanesTop + sum;
+        scrollY = (float) clamp(scrollY, 0, maxScrollY());
+        float y = lanesTop - scrollY;
+        for (int i = 0; i < n; i++) { laneY[i] = y; y += laneHt[i] + gapH; }
+        return moving;
+    }
+
+    private float maxScrollY() { return Math.max(0, lanesEnd + addH - getHeight()); }
+
+    /** The last moment the playhead can go to. */
+    public long lastPos() {
+        long e = projectEnd();
+        if (dragClip != null) e = Math.max(e, dragClip.end()) + sr * 20L;
+        return e;
+    }
+
+    private long projectEnd() {
+        long e = host.project().duration();
+        for (Track t : host.project().tracks) if (!t.click) e = Math.max(e, t.end());
+        return e;
+    }
+
+    private void scrubTo(double pos) {
+        scrubOpen = true;
+        long to = Math.round(clamp(pos, 0, lastPos()));
+        host.onScrub(to);
+        shown = host.engine().position();
+        viewStart = shown - headX() * spp;
         invalidate();
     }
 
-    public void ensureVisible(long pos) {
-        float x = xOf(pos);
-        if (x < headerW || x > getWidth()) viewStart = Math.max(0, pos - visibleSpan() * 0.3);
+    private void endScrub() {
+        flinging = false;
+        if (scrubOpen) { scrubOpen = false; host.onScrubEnd(); }
+    }
+
+    /**
+     * Move the view with the playhead. While playing it runs on its own clock and is only nudged
+     * towards the engine's position, because that one arrives in small jumps. Returns true while
+     * it still has to move.
+     */
+    private boolean followPlayhead(float dt) {
+        double pos = host.engine().position();
+        boolean more = false;
+        if (scrubOpen) shown = pos;
+        else if (host.engine().isBusy()) {
+            if (host.engine().prerollRemaining() <= 0) shown += dt * sr;
+            double err = pos - shown;
+            shown = Math.abs(err) > sr * 0.25 ? pos : shown + err * Math.min(1, dt * 7);
+        } else {
+            double err = pos - shown, page = getWidth() * spp * 0.6;
+            if (Math.abs(err) > page) shown = pos - Math.signum(err) * page;
+            err = pos - shown;
+            if (Math.abs(err) < spp) shown = pos;
+            else { shown += err * (1 - Math.exp(-dt * 15)); more = true; }
+        }
+        viewStart = shown - headX() * spp;
+        return more;
+    }
+
+    /** A comfortable zoom: about 14 seconds on screen, or all of a short project. */
+    public void defaultZoom() {
+        float w = Math.max(1, getWidth());
+        double all = host.project().duration() * 1.15 / (w / 2);
+        spp = clamp(all <= 0 ? sr * 14.0 / w : Math.min(Math.max(all, sr * 5.0 / w), sr * 14.0 / w), 2, 24000);
+        shown = host.engine().position();
         invalidate();
     }
+
+    /** The project changed: draw the overview again. */
+    public void projectChanged() { mapDirty = true; invalidate(); }
 
     public void ensureTrackVisible(int i) {
-        float top = laneTop(i);
-        if (top < rulerH) scrollY += top - rulerH;
-        else if (top + laneH > getHeight()) scrollY += top + laneH - getHeight();
-        scrollY = (float) clamp(scrollY, 0, maxScrollY());
+        // The lane grows first; scroll to it once it has its height.
+        postDelayed(() -> {
+            if (i < 0 || i >= laneY.length) return;
+            if (laneY[i] < lanesTop) scrollY += laneY[i] - lanesTop;
+            else if (laneY[i] + laneHt[i] > getHeight()) scrollY += laneY[i] + laneHt[i] - getHeight() + gapH;
+            invalidate();
+        }, 260);
         invalidate();
     }
 
@@ -226,212 +310,279 @@ public final class TimelineView extends View {
 
     @Override
     public void computeScroll() {
+        if (!flinging) return;
         if (scroller.computeScrollOffset()) {
-            viewStart = Math.max(0, scroller.getCurrX() * spp);
-            scrollY = (float) clamp(scroller.getCurrY(), 0, maxScrollY());
+            double to = flingFrom + scroller.getCurrX() * spp;
+            scrubTo(to);
+            if (to <= 0 || to >= lastPos()) { scroller.forceFinished(true); endScrub(); }
             postInvalidateOnAnimation();
-        }
+        } else endScrub();
     }
 
     @Override
     protected void onDraw(Canvas c) {
+        long now = System.nanoTime();
+        float dt = lastFrame == 0 ? 0 : Math.min(0.1f, (now - lastFrame) / 1e9f);
         Project p = host.project();
         AudioEngine eng = host.engine();
         int w = getWidth(), h = getHeight();
-        scrollY = (float) clamp(scrollY, 0, maxScrollY());
-        paint.setStyle(Paint.Style.FILL);
-        paint.setColor(Theme.BG);
-        c.drawRect(0, 0, w, h, paint);
+        boolean more = followPlayhead(dt == 0.1f && !eng.isBusy() ? 0.016f : dt);
+        more |= layoutLanes(dt == 0.1f ? 0.016f : dt);
+        more |= edgeScroll();
+        keepBackGestureAway();
+        lastFrame = now;
+        if (more) postInvalidateOnAnimation();
 
+        c.drawColor(Theme.BG);
         String recTrack = eng.recordingTrackId();
-        // Lanes and clips
+        c.save();
+        c.clipRect(0, lanesTop - 2 * d, w, h);
         for (int i = 0; i < p.tracks.size(); i++) {
-            Track t = p.tracks.get(i);
-            float top = laneTop(i);
-            if (top > h || top + laneH < rulerH) continue;
-            paint.setColor(i == selectedTrack ? 0xFF15151F : (i % 2 == 0 ? 0xFF0E0E15 : 0xFF0C0C12));
-            c.drawRect(headerW, top, w, top + laneH, paint);
-            paint.setColor(Theme.STROKE);
-            c.drawRect(headerW, top + laneH - 1, w, top + laneH, paint);
-            int color = Theme.trackColor(i);
-            boolean audible = p.audible(t);
-            if (mode == Mode.REORDER && (i == roFrom || i == roTo)) {
-                drawReorderLane(c, t, i, top, color);
-                continue;
-            }
+            if (laneY[i] > h || bodyBottom(i) < lanesTop) continue;
+            drawLane(c, p, eng, i, recTrack);
+        }
+        // Clip being moved or trimmed
+        if (dragClip != null) {
+            int ti = mode == Mode.MOVE ? dragTrackTo : dragTrackFrom;
+            drawClip(c, dragClip, ti, Theme.trackColor(p, dragTrackFrom), true, 1f);
+        }
+        if (mode == Mode.REORDER && roTo < p.tracks.size()) {
+            Clip cl = p.tracks.get(roFrom).find(roId);
+            if (cl != null) drawTile(c, cl, roX - tileW / 2f, bodyTop(roTo) - 6 * d, bodyBottom(roTo) - 6 * d, Theme.trackColor(p, roFrom), true);
+        }
+        drawRange(c, p);
+        drawAddRow(c, w, h);
+        if (p.duration() == 0 && !eng.isBusy()) drawEmpty(c, p);
+        c.restore();
+
+        drawRuler(c, w);
+        drawMap(c, p, w);
+        // Markers and playhead
+        paint.setStyle(Paint.Style.FILL);
+        for (com.mohammed.audiostudio.model.Marker m : p.markers) {
+            float mx = xOf(m.pos);
+            if (mx < 0 || mx > w) continue;
+            paint.setColor(Theme.alpha(Theme.AMBER, 0.5f));
+            float end = Math.min(h, lanesEnd - scrollY);
+            for (float y = lanesTop; y < end; y += 8 * d) c.drawRect(mx - 0.6f * d, y, mx + 0.6f * d, Math.min(end, y + 4 * d), paint);
+        }
+        float px = headX(), pt = rulerTop + rulerH - 5 * d, pb = Math.min(h - 6 * d, Math.max(lanesEnd - scrollY + 2 * d, lanesTop + 60 * d));
+        int pc = eng.state() == AudioEngine.State.RECORDING ? Theme.RED : Theme.TEXT;
+        paint.setColor(Theme.alpha(Theme.BG, 0.55f));
+        c.drawRect(px - 2.2f * d, pt, px + 2.2f * d, pb, paint);
+        paint.setColor(pc);
+        r.set(px - 1 * d, pt, px + 1 * d, pb);
+        c.drawRoundRect(r, d, d, paint);
+        r.set(px - 5 * d, pt - 3 * d, px + 5 * d, pt + 7 * d);
+        c.drawRoundRect(r, 3.5f * d, 3.5f * d, paint);
+        if (mode == Mode.MOVE && dragClip != null) drawMoveLabel(c, bodyTop(dragTrackTo));
+    }
+
+    private final android.graphics.Rect noBack = new android.graphics.Rect();
+
+    /**
+     * Dragging a handle or the sound from the side of the screen must not count as Android's
+     * "back" swipe. The system allows 200 dp for this, so it covers the open track.
+     */
+    private void keepBackGestureAway() {
+        if (selectedTrack < 0 || selectedTrack >= laneY.length) return;
+        int bottom = Math.round(Math.min(getHeight(), bodyBottom(selectedTrack)));
+        int top = Math.round(Math.max(lanesTop, Math.max(bodyTop(selectedTrack), bottom - 198 * d)));
+        if (noBack.top == top && noBack.bottom == bottom && noBack.right == getWidth() || bottom <= top) return;
+        noBack.set(0, top, getWidth(), bottom);
+        setSystemGestureExclusionRects(java.util.Collections.singletonList(new android.graphics.Rect(noBack)));
+    }
+
+    private void drawLane(Canvas c, Project p, AudioEngine eng, int i, String recTrack) {
+        Track t = p.tracks.get(i);
+        int w = getWidth();
+        float f = laneF[i], top = bodyTop(i), bottom = bodyBottom(i);
+        int color = Theme.trackColor(p, i);
+        float loud = p.audible(t) ? 1f : 0.35f;
+        // Quiet bed the clips sit on
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(Theme.alpha(Theme.SURFACE, 0.35f + 0.65f * f));
+        float left = Math.max(-20 * d, xOf(0));
+        r.set(left, top, w + 20 * d, bottom);
+        float rad = (7 + 7 * f) * d;
+        c.drawRoundRect(r, rad, rad, paint);
+
+        if (mode == Mode.REORDER && (i == roFrom || i == roTo)) drawReorderLane(c, t, i, color);
+        else {
             for (Clip cl : t.clips) {
-                if (dragClip != null && cl.id.equals(dragClip.id)) {
-                    drawClip(c, cl, top, color, false, 0.25f);
-                    continue;
-                }
-                drawClip(c, cl, top, color, cl.id.equals(selectedClipId) && i == selectedTrack, audible ? 1f : 0.45f);
+                boolean dragged = dragClip != null && cl.id.equals(dragClip.id);
+                drawClip(c, cl, i, color, !dragged && i == selectedTrack && cl.id.equals(selectedClipId), dragged ? 0.2f : loud);
             }
-            // Looping tracks: show the repeats faintly up to the right edge.
             long loopLen = t.loopLength();
             if (loopLen > 0) {
                 long k0 = Math.max(1, (long) Math.floor(viewStart / loopLen));
-                for (long k = k0; xOf(k * loopLen) < w && k < k0 + 2000; k++) {
-                    for (Clip cl : t.clips) {
-                        Clip ghost = cl.copy();
-                        ghost.start += k * loopLen;
-                        drawClip(c, ghost, top, color, false, 0.4f);
-                    }
-                    paint.setColor(Theme.alpha(color, 0.8f));
-                    float lx = xOf(k * loopLen);
-                    if (lx > headerW) c.drawRect(lx - 1, top + Theme.dpf(getContext(), 4), lx + 1, top + laneH - Theme.dpf(getContext(), 4), paint);
+                for (long k = k0; xOf(k * loopLen) < w && k < k0 + 2000; k++) for (Clip cl : t.clips) {
+                    Clip ghost = cl.copy();
+                    ghost.start += k * loopLen;
+                    drawClip(c, ghost, i, color, false, 0.4f * loud);
                 }
             }
-            if (t.id.equals(recTrack)) drawRecording(c, eng, top);
         }
-        // Clip being dragged
-        if (dragClip != null) {
-            int ti = mode == Mode.MOVE ? dragTrackTo : dragTrackFrom;
-            drawClip(c, dragClip, laneTop(ti), Theme.trackColor(ti), true, 1f);
-            if (mode == Mode.MOVE) drawMoveLabel(c, laneTop(ti));
-        }
-        // Tile being reordered, under the finger
-        if (mode == Mode.REORDER) {
-            Clip cl = p.tracks.get(roFrom).find(roId);
-            if (cl != null) {
-                int ti = roTo;
-                float top = laneTop(ti) - Theme.dpf(getContext(), 6);
-                drawTile(c, cl, roX - tileW / 2f, top, Theme.trackColor(roFrom), true);
-            }
-        }
-        // Range selection
-        if (hasRange() && selectedTrack >= 0 && selectedTrack < p.tracks.size()) {
-            float x1 = Math.max(headerW, xOf(selA)), x2 = Math.min(w, xOf(selB));
-            if (x2 > x1) {
-                float top = laneTop(selectedTrack);
-                paint.setColor(Theme.alpha(Theme.ACCENT2, 0.22f));
-                c.drawRect(x1, top, x2, top + laneH, paint);
-                paint.setColor(Theme.ACCENT2);
-                c.drawRect(x1, top, x1 + Theme.dpf(getContext(), 1.5f), top + laneH, paint);
-                c.drawRect(x2 - Theme.dpf(getContext(), 1.5f), top, x2, top + laneH, paint);
-            }
-        }
-        // Add-track row
-        float addTop = laneTop(p.tracks.size());
-        if (addTop < h) {
-            paint.setColor(0xFF0E0E15);
-            c.drawRect(0, addTop, w, addTop + addH, paint);
-            paint.setColor(Theme.TEXT2);
-            Icons.draw(c, Icons.PLUS, headerW / 2f, addTop + addH / 2f, Theme.dpf(getContext(), 22), paint);
-            text.setColor(Theme.TEXT2);
-            text.setTextAlign(Paint.Align.LEFT);
-            c.drawText("مسار جديد", headerW + Theme.dpf(getContext(), 12), addTop + addH / 2f + text.getTextSize() / 3f, text);
-        }
-        // Markers across the lanes
-        paint.setColor(Theme.alpha(Theme.AMBER, 0.55f));
-        for (com.mohammed.audiostudio.model.Marker m : p.markers) {
-            float mx = xOf(m.pos);
-            if (mx < headerW || mx > w) continue;
-            for (float y = rulerH; y < h; y += Theme.dpf(getContext(), 8))
-                c.drawRect(mx, y, mx + Theme.dpf(getContext(), 1.5f), Math.min(h, y + Theme.dpf(getContext(), 4)), paint);
-        }
-        drawHeaders(c, p, recTrack);
-        drawRuler(c, w);
-        // Playhead
-        long pos = eng.position();
-        float px = xOf(pos);
-        if (px >= headerW && px <= w) {
-            int phColor = eng.state() == AudioEngine.State.RECORDING ? Theme.RED : Theme.TEXT;
-            paint.setColor(phColor);
-            float lw = Theme.dpf(getContext(), mode == Mode.SCRUB ? 1.5f : 1f);
-            c.drawRect(px - lw, rulerH, px + lw, h, paint);
-            // Grab knob at the bottom of the timeline
-            float kr = Theme.dpf(getContext(), mode == Mode.SCRUB ? 13 : 10);
-            float ky = h - kr - Theme.dpf(getContext(), 8);
-            paint.setColor(Theme.alpha(phColor, 0.25f));
-            c.drawCircle(px, ky, kr + Theme.dpf(getContext(), 5), paint);
-            paint.setColor(phColor);
-            c.drawCircle(px, ky, kr, paint);
-            paint.setColor(Theme.BG);
-            float ar = kr * 0.45f;
-            path.reset();
-            path.moveTo(px - ar * 0.3f, ky - ar); path.lineTo(px - ar * 1.2f, ky); path.lineTo(px - ar * 0.3f, ky + ar); path.close();
-            c.drawPath(path, paint);
-            path.reset();
-            path.moveTo(px + ar * 0.3f, ky - ar); path.lineTo(px + ar * 1.2f, ky); path.lineTo(px + ar * 0.3f, ky + ar); path.close();
-            c.drawPath(path, paint);
-            paint.setColor(phColor);
-            path.reset();
-            float s = Theme.dpf(getContext(), 7);
-            path.moveTo(px - s, 0);
-            path.lineTo(px + s, 0);
-            path.lineTo(px + s, rulerH - s);
-            path.lineTo(px, rulerH);
-            path.lineTo(px - s, rulerH - s);
-            path.close();
-            c.drawPath(path, paint);
+        if (t.id.equals(recTrack)) drawRecording(c, eng, i);
+
+        if (f > 0.02f) drawTitle(c, p, t, i, color, f, t.id.equals(recTrack));
+        if (f < 0.98f) {
+            // Thin lane: just its icon at the side
+            float cx = w - 22 * d, cy = (top + bottom) / 2;
+            paint.setColor(Theme.alpha(Theme.BG, 0.85f * (1 - f)));
+            c.drawCircle(cx, cy, 13 * d, paint);
+            paint.setColor(Theme.alpha(color, (1 - f) * loud));
+            Icons.draw(c, trackIcon(t), cx, cy, 16 * d, paint);
         }
     }
 
-    /** A lane during reordering: its clips as equal tiles, with a free slot where the tile will land. */
-    private void drawReorderLane(Canvas c, Track t, int lane, float top, int color) {
+    private static int trackIcon(Track t) {
+        return t.sfx ? Icons.SFX : t.click ? Icons.LEVEL : t.loop ? Icons.NOTE : Icons.VOICE;
+    }
+
+    /** The row above the open track: icon and name on the right, menu and mute on the left. */
+    private void drawTitle(Canvas c, Project p, Track t, int i, int color, float f, boolean rec) {
+        float w = getWidth(), cy = laneY[i] + labelH * f / 2f;
+        c.save();
+        c.clipRect(0, laneY[i], w, bodyTop(i));
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(Theme.alpha(rec ? Theme.RED : color, f));
+        Icons.draw(c, rec ? Icons.MIC : trackIcon(t), w - 24 * d, cy, 17 * d, paint);
+        text.setTextAlign(Paint.Align.RIGHT);
+        text.setColor(Theme.alpha(Theme.TEXT, f));
+        String name = t.name;
+        float max = w * 0.5f;
+        if (text.measureText(name) > max) {
+            while (name.length() > 1 && text.measureText(name + "…") > max) name = name.substring(0, name.length() - 1);
+            name += "…";
+        }
+        c.drawText(name, w - 40 * d, cy + text.getTextSize() * 0.36f, text);
+        float x = w - 40 * d - text.measureText(name) - 10 * d;
+        String tag = t.solo ? "انفراد" : t.click || t.loop ? (t.bpm > 0 ? Math.round(t.bpm * t.tempo) + " BPM" : "يتكرر") : null;
+        if (tag != null) {
+            small.setTextAlign(Paint.Align.RIGHT);
+            small.setColor(Theme.alpha(t.solo ? Theme.GREEN : Theme.TEXT2, f));
+            c.drawText(tag, x, cy + small.getTextSize() * 0.36f, small);
+        }
+        paint.setColor(Theme.alpha(Theme.TEXT2, f));
+        Icons.draw(c, Icons.MORE, 24 * d, cy, 20 * d, paint);
+        paint.setColor(Theme.alpha(t.mute ? Theme.RED : Theme.TEXT2, f));
+        Icons.draw(c, t.mute ? Icons.MUTED : Icons.VOLUME, 64 * d, cy, 20 * d, paint);
+        c.restore();
+    }
+
+    private void drawEmpty(Canvas c, Project p) {
+        int i = Math.max(0, Math.min(selectedTrack, laneY.length - 1));
+        if (i >= laneY.length) return;
+        text.setTextAlign(Paint.Align.CENTER);
+        text.setColor(Theme.TEXT3);
+        c.drawText("اضغط الزر الأحمر وابدأ الكلام", headX(), bodyBottom(i) - 22 * d, text);
+    }
+
+    private void drawAddRow(Canvas c, int w, int h) {
+        float top = lanesEnd - scrollY;
+        if (top > h) return;
+        String s = "مسار جديد";
+        text.setTextAlign(Paint.Align.RIGHT);
+        float tw = text.measureText(s), cy = top + addH / 2 - 2 * d;
+        r.set(w - 14 * d - tw - 46 * d, cy - 16 * d, w - 14 * d, cy + 16 * d);
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(Theme.SURFACE);
+        c.drawRoundRect(r, 16 * d, 16 * d, paint);
+        paint.setColor(Theme.TEXT2);
+        Icons.draw(c, Icons.PLUS, w - 14 * d - 18 * d, cy, 15 * d, paint);
+        text.setColor(Theme.TEXT2);
+        c.drawText(s, w - 14 * d - 32 * d, cy + text.getTextSize() * 0.36f, text);
+        addPill.set(r);
+    }
+
+    private final RectF addPill = new RectF();
+
+    private void drawRange(Canvas c, Project p) {
+        if (!hasRange() || selectedTrack < 0 || selectedTrack >= p.tracks.size()) return;
+        float x1 = xOf(selA), x2 = xOf(selB), top = bodyTop(selectedTrack), bottom = bodyBottom(selectedTrack);
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(Theme.alpha(Theme.TEXT, 0.20f));
+        c.drawRect(x1, top, x2, bottom, paint);
+        paint.setColor(Theme.TEXT);
+        c.drawRect(x1, top, x2, top + 2 * d, paint);
+        c.drawRect(x1, bottom - 2 * d, x2, bottom, paint);
+        grip(c, x1, top, bottom, true);
+        grip(c, x2, top, bottom, false);
+    }
+
+    /** A white handle on the outside of an edge. */
+    private void grip(Canvas c, float x, float top, float bottom, boolean left) {
+        float gw = 13 * d, rad = 6 * d;
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(Theme.TEXT);
+        r.set(left ? x - gw : x, top, left ? x : x + gw, bottom);
+        c.drawRoundRect(r, rad, rad, paint);
+        c.drawRect(left ? x - rad : x, top, left ? x : x + rad, bottom, paint);
+        paint.setColor(Theme.TEXT3);
+        float cx = left ? x - gw / 2 : x + gw / 2, cy = (top + bottom) / 2;
+        r.set(cx - d, cy - 9 * d, cx + d, cy + 9 * d);
+        c.drawRoundRect(r, d, d, paint);
+    }
+
+    /** The lane during reordering: its clips as equal tiles, with a free slot where the tile will land. */
+    private void drawReorderLane(Canvas c, Track t, int lane, int color) {
+        float top = bodyTop(lane), bottom = bodyBottom(lane);
         int k = 0;
         for (Clip cl : t.clips) {
             if (lane == roFrom && cl.id.equals(roId)) continue;
             if (lane == roTo && k == roIndex) k++;
-            drawTile(c, cl, roX0 + k * (tileW + tileGap), top, color, false);
+            drawTile(c, cl, roX0 + k * (tileW + tileGap), top, bottom, color, false);
             k++;
         }
         if (lane == roTo) {
-            // The landing slot
-            float x = roX0 + roIndex * (tileW + tileGap), pad = Theme.dpf(getContext(), 5);
-            r.set(x, top + pad, x + tileW, top + laneH - pad);
+            float x = roX0 + roIndex * (tileW + tileGap);
+            r.set(x, top + 2 * d, x + tileW, bottom - 2 * d);
             paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(Theme.dpf(getContext(), 1.5f));
+            paint.setStrokeWidth(1.5f * d);
             paint.setColor(Theme.alpha(Theme.TEXT, 0.5f));
-            c.drawRoundRect(r, Theme.dpf(getContext(), 8), Theme.dpf(getContext(), 8), paint);
+            c.drawRoundRect(r, 10 * d, 10 * d, paint);
             paint.setStyle(Paint.Style.FILL);
         }
     }
 
-    private void drawTile(Canvas c, Clip cl, float left, float top, int color, boolean lifted) {
-        int w = getWidth();
-        if (left + tileW < headerW || left > w) return;
-        float pad = Theme.dpf(getContext(), 5);
-        float y1 = top + pad, y2 = top + laneH - pad;
-        float rad = Theme.dpf(getContext(), 8);
-        c.save();
-        c.clipRect(headerW, 0, w, getHeight());
-        r.set(left, y1, left + tileW, y2);
+    private void drawTile(Canvas c, Clip cl, float left, float top, float bottom, int color, boolean lifted) {
+        if (left + tileW < 0 || left > getWidth()) return;
+        float rad = 10 * d;
+        r.set(left, top + 2 * d, left + tileW, bottom - 2 * d);
         paint.setStyle(Paint.Style.FILL);
-        if (lifted) {
-            paint.setColor(0x66000000);
-            r.offset(0, Theme.dpf(getContext(), 4));
-            c.drawRoundRect(r, rad, rad, paint);
-            r.offset(0, -Theme.dpf(getContext(), 4));
-        }
-        paint.setColor(lifted ? Theme.alpha(color, 0.45f) : Theme.alpha(color, 0.24f));
+        paint.setColor(Theme.BG);
         c.drawRoundRect(r, rad, rad, paint);
-        // Whole clip squeezed into the tile
+        paint.setColor(Theme.alpha(color, lifted ? 0.5f : 0.24f));
+        c.drawRoundRect(r, rad, rad, paint);
+        boolean roomy = bottom - top > 60 * d;
         float[] pk = host.sources().peaks(cl.src);
-        float mid = (y1 + y2) / 2f - Theme.dpf(getContext(), 5), half = (y2 - y1) / 2f - Theme.dpf(getContext(), 10);
+        float mid = (top + bottom) / 2f - (roomy ? 7 * d : 0), half = (bottom - top) / 2f - (roomy ? 18 : 6) * d;
         if (pk != null && cl.length > 0) {
-            wave.setColor(Theme.alpha(color, 0.95f));
             float g = Dsp.dbToGain(cl.gainDb);
-            int cols = (int) (tileW - Theme.dpf(getContext(), 8));
-            float x0 = left + Theme.dpf(getContext(), 4);
+            int cols = (int) ((tileW - 14 * d) / (4 * d));
+            need(cols);
+            int n = 0;
             for (int x = 0; x < cols; x++) {
-                long sa = cl.srcStart + cl.length * x / cols, sb = cl.srcStart + cl.length * (x + 1) / cols;
-                int ba = (int) (sa / SourceWriter.PEAK_BLOCK), bb = (int) (sb / SourceWriter.PEAK_BLOCK);
-                float m = 0f;
-                for (int i = Math.max(0, ba); i <= bb && i < pk.length; i++) m = Math.max(m, pk[i]);
-                float v = level(m * g) * half;
-                c.drawLine(x0 + x, mid - v, x0 + x, mid + v + 1, wave);
+                float v = Math.max(d * 0.5f, level(peak(pk, cl.srcStart + cl.length * x / cols, cl.srcStart + cl.length * (x + 1) / cols) * g) * half);
+                n = bar(ahead, n, left + 9 * d + x * 4 * d, mid, v);
             }
+            wave.setStrokeWidth(2.2f * d);
+            wave.setColor(color);
+            c.drawLines(ahead, 0, n, wave);
         }
-        small.setColor(Theme.TEXT);
-        small.setTextAlign(Paint.Align.CENTER);
-        c.drawText(String.format(java.util.Locale.US, "%.1f ث", cl.length / (double) sr), left + tileW / 2f, y2 - Theme.dpf(getContext(), 5), small);
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeWidth(Theme.dpf(getContext(), lifted ? 2 : 1));
-        paint.setColor(lifted ? Theme.TEXT : Theme.alpha(color, 0.6f));
-        c.drawRoundRect(r, rad, rad, paint);
-        paint.setStyle(Paint.Style.FILL);
-        c.restore();
+        if (roomy) {
+            small.setColor(Theme.TEXT);
+            small.setTextAlign(Paint.Align.CENTER);
+            c.drawText(String.format(java.util.Locale.US, "%.1f ث", cl.length / (double) sr), left + tileW / 2f, bottom - 9 * d, small);
+        }
+        if (lifted) {
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(2 * d);
+            paint.setColor(Theme.TEXT);
+            c.drawRoundRect(r, rad, rad, paint);
+            paint.setStyle(Paint.Style.FILL);
+        }
     }
 
     /** While moving a clip freely: its start time and how far it moved. */
@@ -439,278 +590,266 @@ public final class TimelineView extends View {
         double delta = (dragClip.start - dragOrigStart) / (double) sr;
         String s = Theme.time(dragClip.start, sr, true) + String.format(java.util.Locale.US, "  (%+.1f ث)", delta);
         text.setTextAlign(Paint.Align.CENTER);
-        float tw = text.measureText(s), padX = Theme.dpf(getContext(), 8);
-        float cx = Math.max(headerW + tw / 2 + padX, Math.min(getWidth() - tw / 2 - padX, xOf(dragClip.start)));
-        float cy = Math.max(rulerH + Theme.dpf(getContext(), 14), top - Theme.dpf(getContext(), 2));
-        r.set(cx - tw / 2 - padX, cy - Theme.dpf(getContext(), 13), cx + tw / 2 + padX, cy + Theme.dpf(getContext(), 7));
+        float tw = text.measureText(s), padX = 10 * d;
+        float cx = (float) clamp(xOf(dragClip.start), tw / 2 + padX, getWidth() - tw / 2 - padX);
+        float cy = Math.max(lanesTop + 16 * d, top - 14 * d);
+        r.set(cx - tw / 2 - padX, cy - 14 * d, cx + tw / 2 + padX, cy + 14 * d);
         paint.setStyle(Paint.Style.FILL);
         paint.setColor(snapped ? Theme.AMBER : Theme.TEXT);
-        c.drawRoundRect(r, Theme.dpf(getContext(), 10), Theme.dpf(getContext(), 10), paint);
+        c.drawRoundRect(r, 14 * d, 14 * d, paint);
         text.setColor(Theme.BG);
-        c.drawText(s, cx, cy + Theme.dpf(getContext(), 1), text);
-        text.setColor(Theme.TEXT);
+        c.drawText(s, cx, cy + text.getTextSize() * 0.36f, text);
     }
 
-    private void drawClip(Canvas c, Clip cl, float top, int color, boolean selected, float alpha) {
+    private void drawClip(Canvas c, Clip cl, int lane, int color, boolean selected, float alpha) {
         float x1 = xOf(cl.start), x2 = xOf(cl.end());
         int w = getWidth();
-        if (x2 < headerW || x1 > w) return;
-        float pad = Theme.dpf(getContext(), 5);
-        float y1 = top + pad, y2 = top + laneH - pad;
-        float rad = Theme.dpf(getContext(), 7);
-        r.set(x1, y1, Math.max(x1 + 2, x2), y2);
+        if (x2 < -20 * d || x1 > w + 20 * d) return;
+        float f = laneF[lane], top = bodyTop(lane), bottom = bodyBottom(lane);
+        float gap = Math.min(0.8f * d, (x2 - x1) / 4), rad = (6 + 7 * f) * d;
+        // Keep far edges near the screen: huge rectangles are slow and lose precision.
+        r.set(Math.max(x1 + gap, -40 * d), top, Math.min(Math.max(x1 + gap + 1, x2 - gap), w + 40 * d), bottom);
+        rad = Math.min(rad, r.width() / 2);
         paint.setStyle(Paint.Style.FILL);
-        paint.setColor(Theme.alpha(color, 0.20f * alpha));
-        c.save();
-        c.clipRect(headerW, 0, w, getHeight());
+        paint.setColor(Theme.alpha(color, (selected ? 0.30f : 0.17f) * alpha));
         c.drawRoundRect(r, rad, rad, paint);
-
-        // Waveform
-        float mid = (y1 + y2) / 2f, half = (y2 - y1) / 2f - Theme.dpf(getContext(), 3);
-        float g = Dsp.dbToGain(cl.gainDb);
-        wave.setColor(Theme.alpha(color, 0.95f * alpha));
-        float from = Math.max(x1, headerW), to = Math.min(x2, w);
-        Sources src = host.sources();
-        if (spp < SourceWriter.PEAK_BLOCK) {
-            long s0 = cl.srcStart + (long) ((from - x1) * spp);
-            int count = (int) Math.ceil((to - from) * spp) + 2;
-            if (count > 0 && count < 2_000_000) {
-                if (rawBuf.length < count) rawBuf = new float[count];
-                src.read(cl.src, s0, rawBuf, 0, count);
-                for (float x = from; x < to; x += 1f) {
-                    int a = (int) ((x - from) * spp), b = Math.min(count, (int) ((x + 1 - from) * spp) + 1);
-                    float pk = 0f;
-                    for (int i = a; i < b; i++) pk = Math.max(pk, Math.abs(rawBuf[i]));
-                    float v = level(pk * g * fade(cl, (long) ((x - x1) * spp))) * half;
-                    c.drawLine(x, mid - v, x, mid + v + 1, wave);
-                }
-            }
-        } else {
-            float[] pk = src.peaks(cl.src);
-            if (pk != null) {
-                for (float x = from; x < to; x += 1f) {
-                    long sa = cl.srcStart + (long) ((x - x1) * spp);
-                    long sb = sa + (long) Math.max(1, spp);
-                    int ba = (int) (sa / SourceWriter.PEAK_BLOCK), bb = (int) (sb / SourceWriter.PEAK_BLOCK);
-                    float m = 0f;
-                    for (int i = Math.max(0, ba); i <= bb && i < pk.length; i++) m = Math.max(m, pk[i]);
-                    float v = level(m * g * fade(cl, (long) ((x - x1) * spp))) * half;
-                    c.drawLine(x, mid - v, x, mid + v + 1, wave);
-                }
-            }
+        drawWave(c, cl.src, cl.srcStart, cl, x1, x2, top, bottom, color, alpha, f);
+        if (!selected) return;
+        paint.setColor(Theme.TEXT);
+        float a = Math.max(x1, -20 * d), b = Math.min(x2, w + 20 * d);
+        c.drawRect(a, top, b, top + 2 * d, paint);
+        c.drawRect(a, bottom - 2 * d, b, bottom, paint);
+        grip(c, x1, top, bottom, true);
+        grip(c, x2, top, bottom, false);
+        if (x2 - x1 > 60 * d) {
+            small.setTextAlign(Paint.Align.LEFT);
+            small.setColor(Theme.TEXT);
+            String s = String.format(java.util.Locale.US, "%.1f ث", cl.length / (double) sr);
+            float tx = (float) clamp(x1 + 10 * d, 10 * d, Math.max(10 * d, x2 - 50 * d)), tw = small.measureText(s);
+            r.set(tx - 6 * d, top + 6 * d, tx + tw + 6 * d, top + 24 * d);
+            paint.setColor(Theme.alpha(Theme.BG, 0.65f));
+            c.drawRoundRect(r, 9 * d, 9 * d, paint);
+            c.drawText(s, tx, top + 19 * d, small);
         }
-        // Border
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeWidth(selected ? Theme.dpf(getContext(), 2) : Theme.dpf(getContext(), 1));
-        paint.setColor(selected ? Theme.TEXT : Theme.alpha(color, 0.55f * alpha));
-        c.drawRoundRect(r, rad, rad, paint);
-        paint.setStyle(Paint.Style.FILL);
-        if (selected) {
-            // Trim grips
-            paint.setColor(Theme.TEXT);
-            float gh = (y2 - y1) * 0.36f, gw = Theme.dpf(getContext(), 3.5f);
-            r.set(x1 + gw, mid - gh / 2, x1 + gw * 2, mid + gh / 2);
-            c.drawRoundRect(r, gw, gw, paint);
-            r.set(x2 - gw * 2, mid - gh / 2, x2 - gw, mid + gh / 2);
-            c.drawRoundRect(r, gw, gw, paint);
-        }
-        c.restore();
     }
 
-    private void drawRecording(Canvas c, AudioEngine eng, float top) {
+    // Bars of the visible sound: already played, and still to come
+    private float[] behind = new float[0], ahead = new float[0];
+
+    private void need(int bars) {
+        if (ahead.length < bars * 4 + 8) { ahead = new float[bars * 4 + 8]; behind = new float[bars * 4 + 8]; }
+    }
+
+    private static int bar(float[] to, int n, float x, float mid, float v) {
+        to[n] = x; to[n + 1] = mid - v; to[n + 2] = x; to[n + 3] = mid + v + 0.1f;
+        return n + 4;
+    }
+
+    private static float peak(float[] pk, double a, double b) {
+        int ia = (int) Math.max(0, a / SourceWriter.PEAK_BLOCK), ib = (int) (b / SourceWriter.PEAK_BLOCK);
+        float m = 0f;
+        for (int i = ia; i <= ib && i < pk.length; i++) if (pk[i] > m) m = pk[i];
+        return m;
+    }
+
+    /**
+     * The waveform as rounded bars. Each bar belongs to a fixed piece of the sound, so the bars
+     * glide with it instead of flickering.
+     */
+    private void drawWave(Canvas c, String src, long srcStart, Clip cl, float x1, float x2, float top, float bottom,
+                          int color, float alpha, float f) {
+        float step = (3.2f + 1.2f * f) * d, bw = (1.7f + 0.9f * f) * d;
+        double stepS = step * spp;
+        float from = Math.max(x1, -step), to = Math.min(x2, getWidth() + step);
+        if (to <= from) return;
+        float mid = (top + bottom) / 2, half = (bottom - top) / 2 - (3 + 7 * f) * d;
+        float g = cl == null ? 1f : Dsp.dbToGain(cl.gainDb);
+        long k0 = (long) Math.floor((srcStart + (from - x1) * spp) / stepS), k1 = (long) Math.floor((srcStart + (to - x1) * spp) / stepS);
+        need((int) (k1 - k0 + 2));
+        Sources sources = host.sources();
+        float[] pk = null;
+        long raw0 = 0;
+        int count = 0;
+        if (stepS >= SourceWriter.PEAK_BLOCK * 1.5) {
+            pk = sources.peaks(src);
+            if (pk == null) return;
+        } else {
+            raw0 = (long) (k0 * stepS);
+            count = (int) ((k1 - k0 + 1) * stepS) + 2;
+            if (rawBuf.length < count) rawBuf = new float[count];
+            sources.read(src, raw0, rawBuf, 0, count);
+        }
+        float hx = headX();
+        int nb = 0, na = 0;
+        for (long k = k0; k <= k1; k++) {
+            double s0 = k * stepS;
+            float x = x1 + (float) ((s0 + stepS / 2 - srcStart) / spp);
+            if (x < x1 + bw * 0.8f || x > x2 - bw * 0.8f) continue;
+            float m = 0f;
+            if (pk != null) m = peak(pk, s0, s0 + stepS);
+            else for (int i = (int) (s0 - raw0), e = Math.min(count, (int) (s0 + stepS - raw0) + 1); i < e; i++) if (i >= 0) m = Math.max(m, Math.abs(rawBuf[i]));
+            if (cl != null) m *= g * fade(cl, (long) ((x - x1) * spp));
+            float v = Math.max(0.4f * d, level(m) * half);
+            if (x < hx) nb = bar(behind, nb, x, mid, v); else na = bar(ahead, na, x, mid, v);
+        }
+        wave.setStrokeWidth(bw);
+        wave.setColor(Theme.alpha(color, 0.5f * alpha));
+        c.drawLines(behind, 0, nb, wave);
+        wave.setColor(Theme.alpha(color, alpha));
+        c.drawLines(ahead, 0, na, wave);
+    }
+
+    private void drawRecording(Canvas c, AudioEngine eng, int lane) {
         String id = eng.recordingSourceId();
         if (id == null) return;
         long start = eng.recordingStart();
-        long len = host.sources().length(id);
-        float x1 = xOf(start), x2 = xOf(start + len);
-        float pad = Theme.dpf(getContext(), 5);
-        float y1 = top + pad, y2 = top + laneH - pad;
-        r.set(x1, y1, Math.max(x1 + 2, x2), y2);
-        c.save();
-        c.clipRect(headerW, 0, getWidth(), getHeight());
+        float x1 = xOf(start), x2 = Math.max(x1 + 2, Math.min(xOf(start + host.sources().length(id)), headX()));
+        float top = bodyTop(lane), bottom = bodyBottom(lane), rad = 12 * d;
         paint.setStyle(Paint.Style.FILL);
+        r.set(Math.max(x1, -40 * d), top, x2, bottom);
+        paint.setColor(Theme.BG);
+        c.drawRoundRect(r, rad, rad, paint);
         paint.setColor(Theme.alpha(Theme.RED, 0.22f));
-        c.drawRoundRect(r, Theme.dpf(getContext(), 7), Theme.dpf(getContext(), 7), paint);
-        float[] pk = host.sources().peaks(id);
-        if (pk != null) {
-            wave.setColor(Theme.RED);
-            float mid = (y1 + y2) / 2f, half = (y2 - y1) / 2f - Theme.dpf(getContext(), 3);
-            float from = Math.max(x1, headerW), to = Math.min(x2, getWidth());
-            for (float x = from; x < to; x += 1f) {
-                long sa = (long) ((x - x1) * spp);
-                int ba = (int) (sa / SourceWriter.PEAK_BLOCK), bb = (int) ((sa + (long) Math.max(1, spp)) / SourceWriter.PEAK_BLOCK);
-                float m = 0f;
-                for (int i = Math.max(0, ba); i <= bb && i < pk.length; i++) m = Math.max(m, pk[i]);
-                float v = level(m) * half;
-                c.drawLine(x, mid - v, x, mid + v + 1, wave);
-            }
-        }
-        c.restore();
+        c.drawRoundRect(r, rad, rad, paint);
+        drawWave(c, id, 0, null, x1, x2, top, bottom, Theme.RED, 1.6f, laneF[lane]);
     }
 
     private static float fade(Clip c, long k) {
         float g = 1f;
-        if (c.fadeIn > Edits.EDGE_FADE && k < c.fadeIn) g *= Dsp.fadeCurve((float) k / c.fadeIn);
+        if (c.fadeIn > Edits.EDGE_FADE && k < c.fadeIn) g *= Dsp.fadeCurve(Math.max(0f, (float) k / c.fadeIn));
         long fromEnd = c.length - k;
-        if (c.fadeOut > Edits.EDGE_FADE && fromEnd < c.fadeOut) g *= Dsp.fadeCurve((float) fromEnd / c.fadeOut);
+        if (c.fadeOut > Edits.EDGE_FADE && fromEnd < c.fadeOut) g *= Dsp.fadeCurve(Math.max(0f, (float) fromEnd / c.fadeOut));
         return g;
     }
 
-    /** Peak to display height (0..1) on a 45 dB scale so quiet voice is still visible. */
-    private static float level(float peak) {
+    /** Peak to display height (0..1): quiet voice is still visible, and loud words stand out. */
+    public static float level(float peak) {
         if (peak <= 1e-5f) return 0f;
-        float db = Dsp.gainToDb(peak);
-        return (float) clamp(1 + db / 45f, 0, 1);
-    }
-
-    private void drawHeaders(Canvas c, Project p, String recTrack) {
-        int h = getHeight();
-        paint.setStyle(Paint.Style.FILL);
-        paint.setColor(Theme.SURFACE);
-        c.drawRect(0, rulerH, headerW, Math.min(h, laneTop(p.tracks.size())), paint);
-        float pad = Theme.dpf(getContext(), 8);
-        float box = Theme.dpf(getContext(), 26);
-        for (int i = 0; i < p.tracks.size(); i++) {
-            Track t = p.tracks.get(i);
-            float top = laneTop(i);
-            if (top > h || top + laneH < rulerH) continue;
-            int color = Theme.trackColor(i);
-            paint.setColor(color);
-            c.drawRect(0, top + 1, Theme.dpf(getContext(), i == selectedTrack ? 5 : 3), top + laneH - 1, paint);
-            // Name (ellipsised)
-            text.setColor(i == selectedTrack ? Theme.TEXT : Theme.TEXT2);
-            text.setTextAlign(Paint.Align.LEFT);
-            String name = t.name;
-            float maxW = headerW - pad * 2 - (i == selectedTrack ? Theme.dpf(getContext(), 16) : 0);
-            if (text.measureText(name) > maxW) {
-                while (name.length() > 1 && text.measureText(name + "…") > maxW) name = name.substring(0, name.length() - 1);
-                name = name + "…";
-            }
-            c.drawText(name, pad, top + pad + text.getTextSize(), text);
-            if (t.loop || t.click) {
-                small.setColor(Theme.alpha(color, 0.9f));
-                small.setTextAlign(Paint.Align.LEFT);
-                String tag = t.click ? "مترونوم" : "↻ يتكرر";
-                if (t.bpm > 0) tag += "  " + Math.round(t.bpm * t.tempo);
-                c.drawText(tag, pad, top + pad + text.getTextSize() + small.getTextSize() + Theme.dpf(getContext(), 4), small);
-            }
-            if (i == selectedTrack && !t.sfx) {
-                paint.setColor(t.id.equals(recTrack) ? Theme.RED : Theme.ACCENT);
-                Icons.draw(c, Icons.MIC, headerW - pad - Theme.dpf(getContext(), 7), top + pad + text.getTextSize() * 0.6f, Theme.dpf(getContext(), 15), paint);
-            }
-            // Mute / Solo boxes
-            float by = top + laneH - pad - box;
-            drawToggle(c, "M", pad, by, box, t.mute, Theme.AMBER);
-            drawToggle(c, "S", pad + box + Theme.dpf(getContext(), 6), by, box, t.solo, Theme.GREEN);
-            paint.setStyle(Paint.Style.FILL);
-            paint.setColor(Theme.STROKE);
-            c.drawRect(0, top + laneH - 1, headerW, top + laneH, paint);
-        }
-        paint.setColor(Theme.STROKE);
-        c.drawRect(headerW - 1, rulerH, headerW, Math.min(h, laneTop(p.tracks.size())), paint);
-    }
-
-    private void drawToggle(Canvas c, String label, float x, float y, float s, boolean on, int color) {
-        r.set(x, y, x + s, y + s);
-        paint.setStyle(Paint.Style.FILL);
-        paint.setColor(on ? color : Theme.SURFACE2);
-        float rad = Theme.dpf(getContext(), 6);
-        c.drawRoundRect(r, rad, rad, paint);
-        small.setColor(on ? Theme.BG : Theme.TEXT2);
-        small.setTextAlign(Paint.Align.CENTER);
-        small.setTypeface(Typeface.DEFAULT_BOLD);
-        c.drawText(label, x + s / 2, y + s / 2 + small.getTextSize() / 3, small);
-        small.setTypeface(Typeface.DEFAULT);
+        float v = (float) clamp(1 + Dsp.gainToDb(peak) / 46f, 0, 1);
+        return (float) Math.pow(v, 1.7);
     }
 
     private void drawRuler(Canvas c, int w) {
-        paint.setStyle(Paint.Style.FILL);
-        paint.setColor(Theme.SURFACE);
-        c.drawRect(0, 0, w, rulerH, paint);
-        paint.setColor(Theme.STROKE);
-        c.drawRect(0, rulerH - 1, w, rulerH, paint);
-        // Tick spacing: pick a step that gives about 90 px between labels.
         double secPerPx = spp / sr;
         double[] steps = {0.1, 0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600};
         double step = steps[steps.length - 1];
-        for (double s : steps) if (s / secPerPx >= Theme.dpf(getContext(), 80)) { step = s; break; }
-        double t0 = Math.floor(viewStart / sr / step) * step;
-        small.setColor(Theme.TEXT2);
-        small.setTextAlign(Paint.Align.LEFT);
-        c.save();
-        c.clipRect(headerW, 0, w, rulerH);
+        for (double s : steps) if (s / secPerPx >= 74 * d) { step = s; break; }
+        double t0 = Math.max(0, Math.floor(viewStart / sr / step) * step);
+        float ty = rulerTop + 12 * d;
+        small.setTextAlign(Paint.Align.CENTER);
+        paint.setStyle(Paint.Style.FILL);
+        float sub = (float) (step / secPerPx / 5);
         for (double t = t0; ; t += step) {
             float x = xOf(Math.round(t * sr));
-            if (x > w) break;
-            paint.setColor(Theme.TEXT3);
-            c.drawRect(x, rulerH * 0.55f, x + 1, rulerH - 1, paint);
-            float sub = (float) (step / secPerPx / 4);
-            for (int k = 1; k < 4; k++) c.drawRect(x + sub * k, rulerH * 0.78f, x + sub * k + 1, rulerH - 1, paint);
-            String label;
-            long ts = Math.round(t * 10);
-            if (step < 1) label = Theme.time(Math.round(t * sr), sr, true);
-            else label = Theme.time(ts / 10 * sr, sr, false);
-            c.drawText(label, x + Theme.dpf(getContext(), 3), rulerH * 0.5f, small);
+            if (x > w + 40 * d) break;
+            small.setColor(Theme.TEXT3);
+            c.drawText(Theme.time(Math.round(t * sr), sr, step < 1), x, ty, small);
+            paint.setColor(Theme.STROKE);
+            for (int k = 1; k < 5; k++) c.drawCircle(x + sub * k, ty - 4 * d, 1.1f * d, paint);
         }
-        // Marker flags
         for (com.mohammed.audiostudio.model.Marker m : host.project().markers) {
             float mx = xOf(m.pos);
-            if (mx < headerW - 200 || mx > w) continue;
-            String lab = m.label == null || m.label.isEmpty() ? "•" : (m.label.length() > 10 ? m.label.substring(0, 10) + "…" : m.label);
+            if (mx < -200 * d || mx > w) continue;
+            String lab = m.label == null || m.label.isEmpty() ? "•" : (m.label.length() > 12 ? m.label.substring(0, 12) + "…" : m.label);
             small.setTextAlign(Paint.Align.LEFT);
-            float tw = small.measureText(lab) + Theme.dpf(getContext(), 8);
-            r.set(mx, Theme.dpf(getContext(), 2), mx + tw, rulerH * 0.52f);
+            float tw = small.measureText(lab);
+            r.set(mx, rulerTop - 1 * d, mx + tw + 12 * d, rulerTop + 17 * d);
             paint.setColor(Theme.AMBER);
-            c.drawRoundRect(r, Theme.dpf(getContext(), 4), Theme.dpf(getContext(), 4), paint);
+            c.drawRoundRect(r, 6 * d, 6 * d, paint);
             small.setColor(Theme.BG);
-            c.drawText(lab, mx + Theme.dpf(getContext(), 4), rulerH * 0.42f, small);
+            c.drawText(lab, mx + 6 * d, ty, small);
         }
-        small.setColor(Theme.TEXT2);
-        // Selection band and handles
-        if (hasRange()) {
-            float x1 = xOf(selA), x2 = xOf(selB);
-            paint.setColor(Theme.alpha(Theme.ACCENT2, 0.35f));
-            c.drawRect(x1, rulerH * 0.6f, x2, rulerH, paint);
-            paint.setColor(Theme.ACCENT2);
-            float hr = Theme.dpf(getContext(), 7);
-            c.drawCircle(x1, rulerH - hr, hr, paint);
-            c.drawCircle(x2, rulerH - hr, hr, paint);
-        }
-        c.restore();
+    }
+
+    // ---- the strip with the whole project
+
+    private float mapLeft() { return 14 * d; }
+
+    private float mapWidth() { return Math.max(1, getWidth() - 28 * d); }
+
+    private void drawMap(Canvas c, Project p, int w) {
+        float left = mapLeft(), mw = mapWidth(), mid = mapTop + mapH / 2;
+        r.set(left, mapTop, left + mw, mapTop + mapH);
+        paint.setStyle(Paint.Style.FILL);
         paint.setColor(Theme.SURFACE);
-        c.drawRect(0, 0, headerW, rulerH, paint);
-        small.setColor(Theme.TEXT3);
-        small.setTextAlign(Paint.Align.CENTER);
-        // Tap here to see the whole project again.
-        float fw = Theme.dpf(getContext(), 34);
-        r.set(headerW / 2 - fw, Theme.dpf(getContext(), 5), headerW / 2 + fw, rulerH - Theme.dpf(getContext(), 5));
-        paint.setColor(Theme.SURFACE2);
-        c.drawRoundRect(r, Theme.dpf(getContext(), 10), Theme.dpf(getContext(), 10), paint);
-        small.setColor(Theme.TEXT2);
-        c.drawText("عرض الكل", headerW / 2, rulerH / 2 + small.getTextSize() / 3, small);
+        c.drawRoundRect(r, 10 * d, 10 * d, paint);
+        long total = projectEnd();
+        if (total <= 0) return;
+        float step = 3 * d;
+        int bins = (int) ((mw - 16 * d) / step);
+        if (mapDirty || map == null || map.length != bins) buildMap(p, bins, total);
+        float ox = left + 8 * d, ow = bins * step;
+        // What is on screen now
+        float a = (float) clamp(ox + viewStart / total * ow, ox - 4 * d, ox + ow), b = (float) clamp(ox + (viewStart + w * spp) / total * ow, ox, ox + ow + 4 * d);
+        r.set(a, mapTop + 3 * d, Math.max(b, a + 6 * d), mapTop + mapH - 3 * d);
+        paint.setColor(Theme.alpha(Theme.TEXT, 0.10f));
+        c.drawRoundRect(r, 7 * d, 7 * d, paint);
+        need(bins);
+        float hx = (float) (ox + Math.min(1, shown / total) * ow);
+        int nb = 0, na = 0;
+        for (int i = 0; i < bins; i++) {
+            float x = ox + (i + 0.5f) * step, v = Math.max(0.3f * d, map[i] * (mapH / 2 - 7 * d));
+            if (x < hx) nb = bar(behind, nb, x, mid, v); else na = bar(ahead, na, x, mid, v);
+        }
+        wave.setStrokeWidth(1.6f * d);
+        wave.setColor(Theme.alpha(Theme.ACCENT, 0.95f));
+        c.drawLines(behind, 0, nb, wave);
+        wave.setColor(Theme.TEXT3);
+        c.drawLines(ahead, 0, na, wave);
+        if (hasRange()) {
+            paint.setColor(Theme.alpha(Theme.TEXT, 0.25f));
+            c.drawRect(ox + Math.min(1f, (float) selA / total) * ow, mapTop + 3 * d, ox + Math.min(1f, (float) selB / total) * ow, mapTop + mapH - 3 * d, paint);
+        }
+        paint.setColor(Theme.TEXT);
+        r.set(hx - 1 * d, mapTop + 2 * d, hx + 1 * d, mapTop + mapH - 2 * d);
+        c.drawRoundRect(r, d, d, paint);
+    }
+
+    private void buildMap(Project p, int bins, long total) {
+        map = new float[bins];
+        mapDirty = false;
+        for (Track t : p.tracks) {
+            if (t.click || t.mute || (t.loop && p.tracks.size() > 1)) continue;
+            for (Clip cl : t.clips) {
+                float[] pk = host.sources().peaks(cl.src);
+                if (pk == null) { mapDirty = true; continue; }   // drawn again when it is ready
+                float g = Dsp.dbToGain(cl.gainDb);
+                int a = (int) Math.max(0, cl.start * bins / total), b = (int) Math.min(bins - 1, (cl.end() - 1) * bins / total);
+                for (int i = a; i <= b; i++) {
+                    double s0 = Math.max(cl.start, (double) i * total / bins), s1 = Math.min(cl.end(), (double) (i + 1) * total / bins);
+                    if (s1 > s0) map[i] = Math.max(map[i], level(peak(pk, s0 - cl.start + cl.srcStart, s1 - cl.start + cl.srcStart) * g));
+                }
+            }
+        }
+    }
+
+    private void jumpFromMap(float x) {
+        float step = 3 * d;
+        float ox = mapLeft() + 8 * d, ow = (int) ((mapWidth() - 16 * d) / step) * step;
+        scrubTo(clamp((x - ox) / ow, 0, 1) * projectEnd());
     }
 
     // ------------------------------------------------------------------ touch
 
     @Override
     public boolean onTouchEvent(MotionEvent e) {
+        if (laneY.length != host.project().tracks.size()) layoutLanes(0);
         scaler.onTouchEvent(e);
         int action = e.getActionMasked();
         if (action == MotionEvent.ACTION_DOWN) {
-            touching = true;
             scroller.forceFinished(true);
+            flinging = false;
             down(e.getX(), e.getY());
         }
         if (mode != Mode.ZOOM && e.getPointerCount() == 1) gestures.onTouchEvent(e);
         if (action == MotionEvent.ACTION_MOVE && mode != Mode.ZOOM && e.getPointerCount() == 1) move(e.getX(), e.getY());
-        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
-            touching = false;
-            up(action == MotionEvent.ACTION_CANCEL);
-        }
+        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) up(action == MotionEvent.ACTION_CANCEL);
         return true;
     }
 
     private boolean editable() { return !host.engine().isBusy(); }
+
+    private boolean recording() { return host.engine().state() == AudioEngine.State.RECORDING; }
 
     private Mode pending = Mode.NONE;
 
@@ -718,75 +857,63 @@ public final class TimelineView extends View {
         downX = lastX = x;
         downY = lastY = y;
         mode = Mode.NONE;
-        pending = Mode.PAN;
-        Project p = host.project();
-        // The playhead can be grabbed anywhere along its line (and by its knob).
-        float px = xOf(host.engine().position());
-        if (x >= headerW && Math.abs(x - px) < Theme.dpf(getContext(), 22)
-                && host.engine().state() != AudioEngine.State.RECORDING) {
-            boolean nearHandle = hasRange() && y < rulerH
-                    && (Math.abs(x - xOf(selA)) < Math.abs(x - px) || Math.abs(x - xOf(selB)) < Math.abs(x - px));
-            if (!nearHandle) { pending = Mode.SCRUB; return; }
-        }
-        if (y < rulerH) {
-            if (hasRange() && Math.abs(x - xOf(selA)) < edgeZone) pending = Mode.SEL_A;
-            else if (hasRange() && Math.abs(x - xOf(selB)) < edgeZone) pending = Mode.SEL_B;
-            else pending = Mode.SCRUB;
+        // A drag anywhere moves through the sound, unless it starts on a handle.
+        pending = recording() ? Mode.VSCROLL : Mode.SCRUB;
+        if (recording()) return;
+        if (y < mapTop + mapH + 4 * d) {
+            if (lastPos() <= 0) return;
+            mode = Mode.MAP;
+            jumpFromMap(x);
             return;
         }
-        if (x < headerW) return;
+        if (!editable()) return;
         int ti = trackAt(y);
-        if (ti < 0 || !editable()) return;
+        if (ti < 0 || ti != selectedTrack || !onBody(ti, y)) return;
+        if (hasRange()) {
+            float da = Math.abs(x - (xOf(selA) - 6 * d)), db = Math.abs(x - (xOf(selB) + 6 * d));
+            if (Math.min(da, db) < edgeZone) { pending = da < db ? Mode.SEL_A : Mode.SEL_B; return; }
+        }
         Clip sel = selectedClip();
-        if (sel != null && ti == selectedTrack) {
-            float x1 = xOf(sel.start), x2 = xOf(sel.end());
-            boolean narrow = x2 - x1 < edgeZone * 3;
-            if (Math.abs(x - x1) < edgeZone && (!narrow || x < (x1 + x2) / 2)) pending = Mode.TRIM_L;
-            else if (Math.abs(x - x2) < edgeZone) pending = Mode.TRIM_R;
-            // Dragging the selected clip moves it to any time; a drag anywhere else scrolls.
-            else if (x > x1 && x < x2) pending = Mode.MOVE;
+        if (sel != null) {
+            float da = Math.abs(x - (xOf(sel.start) - 6 * d)), db = Math.abs(x - (xOf(sel.end()) + 6 * d));
+            // On a short clip the inside belongs to moving, the handles are outside.
+            boolean inside = x > xOf(sel.start) && x < xOf(sel.end());
+            float zone = inside ? Math.min(edgeZone, (xOf(sel.end()) - xOf(sel.start)) / 3) : edgeZone;
+            if (Math.min(da, db) < zone) { pending = da < db ? Mode.TRIM_L : Mode.TRIM_R; return; }
         }
-        // Range edges inside the lane also work as handles.
-        if (pending == Mode.PAN && hasRange() && ti == selectedTrack) {
-            if (Math.abs(x - xOf(selA)) < edgeZone) pending = Mode.SEL_A;
-            else if (Math.abs(x - xOf(selB)) < edgeZone) pending = Mode.SEL_B;
-        }
-        if (selectMode && pending == Mode.PAN) pending = Mode.SELECT_START;
-        if (p.tracks.isEmpty()) pending = Mode.PAN;
+        if (selectMode) pending = Mode.SELECT_START;
     }
 
     private void move(float x, float y) {
         if (mode == Mode.NONE) {
             if (Math.hypot(x - downX, y - downY) < touchSlop) return;
             mode = pending;
-            if (mode == Mode.MOVE || mode == Mode.TRIM_L || mode == Mode.TRIM_R) startDrag();
+            if (mode == Mode.SCRUB && maxScrollY() > 0 && Math.abs(y - downY) > Math.abs(x - downX) * 1.4f) mode = Mode.VSCROLL;
+            if (mode == Mode.TRIM_L || mode == Mode.TRIM_R) startDrag();
             if (mode == Mode.SELECT_START) {
-                int ti = trackAt(downY);
-                if (ti < 0) { mode = Mode.PAN; }
-                else {
-                    selectedTrack = ti;
-                    selectedClipId = null;
-                    selA = selB = snap(sampleAt(downX), null);
-                    mode = Mode.SELECT;
-                    performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
-                }
+                selectedClipId = null;
+                selA = selB = snap(sampleAt(downX), null);
+                mode = Mode.SELECT;
+                performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
             }
         }
         float dx = x - lastX, dy = y - lastY;
         lastX = x; lastY = y;
         switch (mode) {
-            case PAN:
-                viewStart = Math.max(0, viewStart - dx * spp);
-                scrollY = (float) clamp(scrollY - dy, 0, maxScrollY());
-                break;
-            case SCRUB: {
-                host.onScrub(sampleAt(x));
-                break;
-            }
+            case SCRUB: scrubTo(host.engine().position() - dx * spp); break;
+            case MAP: jumpFromMap(x); break;
+            case VSCROLL: scrollY = (float) clamp(scrollY - dy, 0, maxScrollY()); break;
+            default: drag(x, y); break;
+        }
+        invalidate();
+    }
+
+    /** Apply the finger position to what is being dragged. Also called while the edge scrolls. */
+    private void drag(float x, float y) {
+        switch (mode) {
             case SELECT:
             case SEL_B: {
-                long s = snap(sampleAt(x), null);
-                selB = s;
+                selB = snap(sampleAt(x), null);
                 normaliseRange();
                 break;
             }
@@ -808,12 +935,8 @@ public final class TimelineView extends View {
             }
             case REORDER: {
                 roX = x;
-                roY = y;
                 int ti = trackAt(y);
                 if (ti >= 0) roTo = ti;
-                float zone = Theme.dpf(getContext(), 36);
-                if (x > getWidth() - zone) roX0 -= Theme.dpf(getContext(), 10);
-                else if (x < headerW + zone) roX0 += Theme.dpf(getContext(), 10);
                 int count = host.project().tracks.get(roTo).clips.size() - (roTo == roFrom ? 1 : 0);
                 int idx = (int) Math.floor((x - roX0 + tileGap / 2f) / (tileW + tileGap));
                 idx = Math.max(0, Math.min(count, idx));
@@ -821,30 +944,25 @@ public final class TimelineView extends View {
                 roIndex = idx;
                 break;
             }
-            case TRIM_L: {
-                long s = snap(sampleAt(x), dragClip.id);
-                Edits.trimStart(dragClip, s);
-                break;
-            }
-            case TRIM_R: {
-                long s = snap(sampleAt(x), dragClip.id);
-                Edits.trimEnd(dragClip, s, host.sources().length(dragClip.src));
-                break;
-            }
-            default:
-                break;
+            case TRIM_L: Edits.trimStart(dragClip, snap(sampleAt(x), dragClip.id)); break;
+            case TRIM_R: Edits.trimEnd(dragClip, snap(sampleAt(x), dragClip.id), host.sources().length(dragClip.src)); break;
+            default: break;
         }
-        edgeScroll(x);
-        invalidate();
     }
 
-    /** While dragging near the edges, scroll the view. */
-    private void edgeScroll(float x) {
-        if (mode != Mode.MOVE && mode != Mode.TRIM_L && mode != Mode.TRIM_R && mode != Mode.SELECT
-                && mode != Mode.SEL_A && mode != Mode.SEL_B) return;
-        float zone = Theme.dpf(getContext(), 28);
-        if (x > getWidth() - zone) viewStart += spp * 8;
-        else if (x < headerW + zone) viewStart = Math.max(0, viewStart - spp * 8);
+    /** Holding something near the side of the screen keeps the sound moving. Returns true while it does. */
+    private boolean edgeScroll() {
+        boolean tiles = mode == Mode.REORDER;
+        if (!tiles && mode != Mode.MOVE && mode != Mode.TRIM_L && mode != Mode.TRIM_R && mode != Mode.SELECT
+                && mode != Mode.SEL_A && mode != Mode.SEL_B) return false;
+        float zone = 34 * d;
+        int dir = lastX > getWidth() - zone ? 1 : lastX < zone ? -1 : 0;
+        // Only when the finger went towards the side: a handle can start there.
+        if (dir == 0 || dir * (lastX - downX) < touchSlop) return false;
+        if (tiles) roX0 -= dir * 6 * d;
+        else scrubTo(host.engine().position() + dir * 6 * d * spp);
+        drag(lastX, lastY);
+        return true;
     }
 
     private void normaliseRange() {
@@ -857,7 +975,7 @@ public final class TimelineView extends View {
 
     private void startDrag() {
         Clip sel = selectedClip();
-        if (sel == null) { mode = Mode.PAN; return; }
+        if (sel == null) { mode = Mode.SCRUB; return; }
         dragClip = sel.copy();
         dragTrackFrom = dragTrackTo = selectedTrack;
         dragGrabOffset = sampleAt(downX) - sel.start;
@@ -876,7 +994,7 @@ public final class TimelineView extends View {
         roId = null;
         if (dragClip != null && !cancelled) commitDrag();
         dragClip = null;
-        if (mode == Mode.SCRUB) host.onScrubEnd();
+        if (!flinging) endScrub();
         if (mode == Mode.SELECT || mode == Mode.SEL_A || mode == Mode.SEL_B) {
             if (selB - selA < sr / 50) clearRange();
             // One selection per press of the "select" button, then back to normal scrolling.
@@ -931,76 +1049,82 @@ public final class TimelineView extends View {
 
     private void tap(float x, float y) {
         Project p = host.project();
-        if (y < rulerH) {
-            if (x < headerW) { zoomToFit(); return; }
+        if (y < mapTop + mapH + 4 * d) return;
+        if (y < lanesTop) {
             com.mohammed.audiostudio.model.Marker hit = null;
             float best = Float.MAX_VALUE;
-            float near = Theme.dpf(getContext(), 10), flag = Theme.dpf(getContext(), 60);
             for (com.mohammed.audiostudio.model.Marker m : p.markers) {
-                float d = x - xOf(m.pos);
-                boolean onFlag = y < rulerH * 0.6f && d >= -near && d <= flag;
-                if ((onFlag || Math.abs(d) < near) && Math.abs(d) < best) { hit = m; best = Math.abs(d); }
+                float dist = x - xOf(m.pos);
+                if (dist >= -10 * d && dist <= 64 * d && Math.abs(dist) < best) { hit = m; best = Math.abs(dist); }
             }
             if (hit != null) host.onMarkerTap(hit);
-            else host.onSeek(sampleAt(x));
+            else host.onSeek(Math.min(lastPos(), sampleAt(x)));
             return;
         }
-        if (inAddRow(y)) {
+        if (addPill.contains(x, y) && y > lanesEnd - scrollY) {
             if (editable()) host.onAddTrack();
             return;
         }
         int ti = trackAt(y);
-        if (ti < 0) return;
-        if (x < headerW) {
-            float pad = Theme.dpf(getContext(), 8), box = Theme.dpf(getContext(), 26);
-            float by = laneTop(ti) + laneH - pad - box;
-            Track t = p.tracks.get(ti);
-            if (y >= by - pad && y <= by + box + pad) {
-                if (x >= pad - 4 && x <= pad + box + 3) {
-                    t.mute = !t.mute;
-                    host.afterEdit(false);
-                    invalidate();
-                    return;
-                }
-                float sx = pad + box + Theme.dpf(getContext(), 6);
-                if (x >= sx - 3 && x <= sx + box + 4) {
-                    t.solo = !t.solo;
-                    host.afterEdit(false);
-                    invalidate();
-                    return;
-                }
-            }
-            if (selectedTrack == ti) host.onTrackMenu(ti);
+        if (ti < 0) {
+            selectedClipId = null;
+            clearRange();
+            host.onSelectionChanged();
+            return;
+        }
+        if (ti != selectedTrack) {      // a thin track: open it
+            if (recording()) return;
+            performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
             selectedTrack = ti;
             selectedClipId = null;
             clearRange();
             host.onSelectionChanged();
+            ensureTrackVisible(ti);
+            return;
+        }
+        Track t = p.tracks.get(ti);
+        if (!onBody(ti, y)) {
+            if (x > 44 * d && x < 88 * d) { t.mute = !t.mute; mapDirty = true; host.afterEdit(false); }
+            else if (x <= 44 * d || x > getWidth() * 0.45f) host.onTrackMenu(ti);
             invalidate();
             return;
         }
         long s = sampleAt(x);
-        Clip hit = Edits.clipAt(p.tracks.get(ti), s);
-        if (hasRange() && (s < selA || s > selB || ti != selectedTrack)) clearRange();
-        selectedTrack = ti;
-        selectedClipId = hit != null ? hit.id : null;
-        host.onSeek(s);
+        if (hasRange()) {
+            if (s < selA || s > selB) clearRange();
+            host.onSelectionChanged();
+            return;
+        }
+        Clip hit = xOf(0) > x ? null : Edits.clipAt(t, s);
+        selectedClipId = hit == null || hit.id.equals(selectedClipId) ? null : hit.id;
         host.onSelectionChanged();
         invalidate();
     }
 
     private void longPress(float x, float y) {
-        if (y < rulerH || x < headerW || !editable()) return;
-        if (mode != Mode.NONE) return;
+        if (y < lanesTop || !editable() || mode != Mode.NONE) return;
         int ti = trackAt(y);
-        if (ti < 0) return;
+        if (ti < 0 || !onBody(ti, y)) return;
+        if (pending != Mode.SCRUB && pending != Mode.SELECT_START) return;
         performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
-        // Long press on a clip: all clips of the track shrink to tiles (CapCut style); drag the
-        // tile left/right to change the order, or up/down to put it on another track.
         Track track = host.project().tracks.get(ti);
-        Clip hit = Edits.clipAt(track, sampleAt(x));
-        if (hit != null && !selectMode) {
+        Clip hit = xOf(0) > x ? null : Edits.clipAt(track, sampleAt(x));
+        boolean chosen = hit != null && ti == selectedTrack && hit.id.equals(selectedClipId);
+        selectedTrack = ti;
+        if (hit == null || selectMode) {
+            // Empty place: start selecting a part.
+            selectedClipId = null;
+            selA = selB = snap(sampleAt(x), null);
+            mode = Mode.SELECT;
+        } else if (chosen || track.sfx || track.clips.size() == 1) {
+            // Pick the clip up and put it anywhere.
+            selectedClipId = hit.id;
+            clearRange();
+            startDrag();
+            mode = Mode.MOVE;
+        } else {
+            // Several recordings: they shrink to tiles (CapCut style) to change their order.
             track.sort();
-            selectedTrack = ti;
             selectedClipId = hit.id;
             clearRange();
             roId = hit.id;
@@ -1008,17 +1132,8 @@ public final class TimelineView extends View {
             roOrigIndex = roIndex = track.clips.indexOf(hit);
             roX0 = x - (roIndex * (tileW + tileGap) + tileW / 2f);
             roX = x;
-            roY = y;
             mode = Mode.REORDER;
-            host.onSelectionChanged();
-            invalidate();
-            return;
         }
-        // Long press on empty space starts a range selection.
-        selectedTrack = ti;
-        selectedClipId = null;
-        selA = selB = snap(sampleAt(x), null);
-        mode = Mode.SELECT;
         host.onSelectionChanged();
         invalidate();
     }

@@ -9,24 +9,33 @@ import android.view.Gravity;
 import android.widget.TextView;
 
 public final class Theme {
-    public static final int BG = 0xFF0A0A0F;
-    public static final int SURFACE = 0xFF14141C;
-    public static final int SURFACE2 = 0xFF1D1D29;
-    public static final int STROKE = 0xFF2A2A3A;
+    public static final int BG = 0xFF0B0B10;
+    public static final int SURFACE = 0xFF16161F;
+    public static final int SURFACE2 = 0xFF21212D;
+    public static final int STROKE = 0xFF31313F;
     public static final int TEXT = 0xFFF2F2F7;
-    public static final int TEXT2 = 0xFF9C9CB2;
-    public static final int TEXT3 = 0xFF5E5E73;
-    public static final int ACCENT = 0xFF7C5CFF;
-    public static final int ACCENT2 = 0xFF22D3EE;
-    public static final int RED = 0xFFFF3B5C;
+    public static final int TEXT2 = 0xFFA5A5B8;
+    public static final int TEXT3 = 0xFF6C6C82;
+    public static final int ACCENT = 0xFF8570FF;
+    public static final int ACCENT2 = 0xFFB9ADFF;
+    public static final int RED = 0xFFFF4D5E;
     public static final int GREEN = 0xFF34D399;
     public static final int AMBER = 0xFFF59E0B;
 
-    public static final int[] TRACK_COLORS = {0xFF7C5CFF, 0xFF22D3EE, 0xFFF59E0B, 0xFF34D399, 0xFFF472B6, 0xFF60A5FA};
+    /** Voices; effects are always green and beats always amber. */
+    private static final int[] VOICES = {0xFF9484FF, 0xFF6CB2FF, 0xFFF08BC0};
+    private static final int EFFECTS = 0xFF4FD1A5, BEATS = 0xFFF5B14C;
 
     private Theme() {}
 
-    public static int trackColor(int index) { return TRACK_COLORS[Math.floorMod(index, TRACK_COLORS.length)]; }
+    public static int trackColor(com.mohammed.audiostudio.model.Project p, int index) {
+        com.mohammed.audiostudio.model.Track t = p.tracks.get(index);
+        if (t.sfx) return EFFECTS;
+        if (t.loop || t.click) return BEATS;
+        int n = 0;
+        for (int i = 0; i < index; i++) if (!p.tracks.get(i).sfx && !p.tracks.get(i).loop && !p.tracks.get(i).click) n++;
+        return VOICES[n % VOICES.length];
+    }
 
     public static int dp(Context c, float v) {
         return Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, c.getResources().getDisplayMetrics()));

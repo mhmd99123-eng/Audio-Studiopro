@@ -90,7 +90,7 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
     private static byte[] denoiseModel;
 
     private TimelineView timeline;
-    private TextView title, timeText, hint, micText, countdown;
+    private TextView title, timeText, tenthText, hint, micText, countdown;
     private LinearLayout micChip;
     private IconButton micIcon;
     private LevelMeter meter;
@@ -130,12 +130,12 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         history = session.history;
         engine.setListener(this);
         session.onTakeCommitted = () -> runOnUiThread(this::afterTake);
-        getWindow().setStatusBarColor(Theme.SURFACE);
-        getWindow().setNavigationBarColor(Theme.SURFACE);
+        getWindow().setStatusBarColor(Theme.BG);
+        getWindow().setNavigationBarColor(Theme.BG);
         setContentView(buildUi());
         if (project.beatMode && project.tracks.size() > 1) timeline.selectedTrack = project.tracks.size() - 1;
         timeline.post(() -> {
-            timeline.zoomToFit();
+            timeline.defaultZoom();
             updateUi();
             if (engine.isBusy()) startTicking();
         });
@@ -212,9 +212,8 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         LinearLayout top = new LinearLayout(this);
         top.setOrientation(LinearLayout.HORIZONTAL);
         top.setGravity(Gravity.CENTER_VERTICAL);
-        top.setBackgroundColor(Theme.SURFACE);
         int tp = Theme.dp(this, 6);
-        top.setPadding(tp, tp, tp, tp);
+        top.setPadding(tp, tp, Theme.dp(this, 14), tp);
         IconButton back = new IconButton(this, Icons.BACK, null).scale(0.42f);
         back.setContentDescription("رجوع");
         back.setOnClickListener(v -> onBackPressed());
@@ -237,49 +236,59 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         redoBtn.setContentDescription("إعادة");
         redoBtn.setOnClickListener(v -> redo());
         top.addView(redoBtn, sq(44));
-        IconButton export = new IconButton(this, Icons.EXPORT, null).scale(0.45f).color(Theme.ACCENT2);
+        TextView export = Dialogs.pill(this, "تصدير", true, () -> { });
+        export.setTextSize(14);
+        export.setMinWidth(0);
         export.setContentDescription("تصدير");
         export.setOnClickListener(v -> exportDialog());
-        top.addView(export, sq(44));
+        LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, Theme.dp(this, 38));
+        elp.setMarginStart(Theme.dp(this, 8));
+        top.addView(export, elp);
         root.addView(top);
 
-        // Time and hint
+        // Time, and under it one line: the microphone, or what can be done with the selection
         LinearLayout info = new LinearLayout(this);
         info.setOrientation(LinearLayout.VERTICAL);
         info.setGravity(Gravity.CENTER_HORIZONTAL);
-        info.setPadding(0, Theme.dp(this, 10), 0, Theme.dp(this, 8));
-        timeText = Theme.text(this, "00:00.0", 34, Theme.TEXT, true);
-        timeText.setGravity(Gravity.CENTER);
-        timeText.setTypeface(android.graphics.Typeface.create("sans-serif-light", android.graphics.Typeface.NORMAL));
-        timeText.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
-        info.addView(timeText);
-        FrameLayout hintBox = new FrameLayout(this);
+        info.setPadding(0, Theme.dp(this, 8), 0, Theme.dp(this, 6));
+        LinearLayout clock = new LinearLayout(this);
+        clock.setOrientation(LinearLayout.HORIZONTAL);
+        clock.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
+        clock.setBaselineAligned(true);
+        android.graphics.Typeface thin = android.graphics.Typeface.create("sans-serif-light", android.graphics.Typeface.NORMAL);
+        timeText = Theme.text(this, "00:00", 46, Theme.TEXT, false);
+        tenthText = Theme.text(this, ".0", 26, Theme.TEXT3, false);
+        for (TextView t : new TextView[]{timeText, tenthText}) {
+            t.setTypeface(thin);
+            t.setFontFeatureSettings("tnum");
+            t.setIncludeFontPadding(false);
+            clock.addView(t);
+        }
+        info.addView(clock, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        FrameLayout line = new FrameLayout(this);
         hint = Theme.text(this, "", 13, Theme.TEXT2, false);
         hint.setGravity(Gravity.CENTER);
-        hintBox.addView(hint, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Theme.dp(this, 20)));
-        meter = new LevelMeter(this);
-        meter.setVisibility(View.GONE);
-        FrameLayout.LayoutParams mlp = new FrameLayout.LayoutParams(Theme.dp(this, 220), Theme.dp(this, 8));
-        mlp.gravity = Gravity.CENTER;
-        hintBox.addView(meter, mlp);
-        info.addView(hintBox, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Theme.dp(this, 22)));
-        // Which microphone is used
+        hint.setSingleLine(true);
+        line.addView(hint, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         micChip = new LinearLayout(this);
         micChip.setOrientation(LinearLayout.HORIZONTAL);
         micChip.setGravity(Gravity.CENTER_VERTICAL);
-        micChip.setPadding(Theme.dp(this, 10), Theme.dp(this, 3), Theme.dp(this, 12), Theme.dp(this, 3));
-        micChip.setBackground(Theme.outlined(Theme.SURFACE, Theme.STROKE, Theme.dpf(this, 14), Theme.dp(this, 1)));
-        micIcon = new IconButton(this, Icons.MIC, null).color(Theme.TEXT2).scale(0.6f);
+        micChip.setPadding(Theme.dp(this, 12), 0, Theme.dp(this, 12), 0);
+        micChip.setBackground(Theme.pressable(Theme.rounded(0, 0), Theme.dpf(this, 15)));
+        micIcon = new IconButton(this, Icons.MIC, null).color(Theme.TEXT2).scale(0.7f);
         micIcon.setClickable(false);
         micChip.addView(micIcon, new LinearLayout.LayoutParams(Theme.dp(this, 20), Theme.dp(this, 20)));
-        micText = Theme.text(this, "", 12.5f, Theme.TEXT2, false);
-        micText.setPadding(Theme.dp(this, 4), 0, 0, 0);
+        micText = Theme.text(this, "", 13, Theme.TEXT2, false);
+        micText.setPadding(0, 0, Theme.dp(this, 4), 0);
         micChip.addView(micText);
         micChip.setOnClickListener(v -> micSheet());
-        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        clp.topMargin = Theme.dp(this, 6);
-        clp.gravity = Gravity.CENTER_HORIZONTAL;
-        info.addView(micChip, clp);
+        line.addView(micChip, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER));
+        LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Theme.dp(this, 30));
+        llp.topMargin = Theme.dp(this, 2);
+        info.addView(line, llp);
+        meter = new LevelMeter(this);
+        meter.setVisibility(View.INVISIBLE);
+        info.addView(meter, new LinearLayout.LayoutParams(Theme.dp(this, 220), Theme.dp(this, 6)));
         root.addView(info);
 
         // Timeline
@@ -297,7 +306,7 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         snack = buildSnack();
         FrameLayout.LayoutParams snlp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM);
         int sm = Theme.dp(this, 10);
-        snlp.setMargins(sm, 0, sm, Theme.dp(this, 46));
+        snlp.setMargins(sm, 0, sm, sm);
         tlBox.addView(snack, snlp);
 
         // One bar at the bottom: it shows what fits what is selected
@@ -305,59 +314,64 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         clipBar = buildClipBar();
         rangeBar = buildRangeBar();
         FrameLayout bars = new FrameLayout(this);
-        bars.setBackgroundColor(Theme.SURFACE);
         for (View v : new View[]{mainBar, clipBar, rangeBar}) {
             bars.addView(v, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
             v.setVisibility(v == mainBar ? View.VISIBLE : View.GONE);
         }
         shownBar = mainBar;
-        root.addView(bars, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Theme.dp(this, 70)));
+        root.addView(bars, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Theme.dp(this, 76)));
 
-        // Transport
+        // Transport: one floating bar
         LinearLayout tr = new LinearLayout(this);
         tr.setOrientation(LinearLayout.HORIZONTAL);
-        tr.setGravity(Gravity.CENTER);
-        tr.setBackgroundColor(Theme.SURFACE);
+        tr.setGravity(Gravity.CENTER_VERTICAL);
         tr.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
-        tr.setPadding(0, Theme.dp(this, 4), 0, Theme.dp(this, 14));
-        IconButton toStart = new IconButton(this, Icons.TO_START, "البداية").scale(0.42f);
-        toStart.setOnClickListener(v -> onSeek(0));
-        tr.addView(toStart, transportLp(64));
-        IconButton rew = new IconButton(this, Icons.REWIND, "5 ث").scale(0.42f);
+        tr.setBackground(Theme.rounded(Theme.SURFACE, Theme.dpf(this, 40)));
+        tr.setPadding(Theme.dp(this, 10), 0, Theme.dp(this, 10), 0);
+        IconButton rew = new IconButton(this, Icons.BACK5, null).scale(0.56f);
+        rew.setContentDescription("رجوع 5 ثواني");
         rew.setOnClickListener(v -> onSeek(Math.max(0, engine.position() - 5L * SR)));
-        tr.addView(rew, transportLp(64));
-        recBtn = new IconButton(this, Icons.RECORD, null).color(0xFFFFFFFF).background(Theme.RED).scale(0.62f);
-        recBtn.setContentDescription("تسجيل");
-        recBtn.setOnClickListener(v -> toggleRecord());
-        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(Theme.dp(this, 76), Theme.dp(this, 76));
-        rlp.setMargins(Theme.dp(this, 10), 0, Theme.dp(this, 10), 0);
-        tr.addView(recBtn, rlp);
-        playBtn = new IconButton(this, Icons.PLAY, null).background(Theme.SURFACE2).scale(0.5f);
+        playBtn = new IconButton(this, Icons.PLAY, null).background(Theme.SURFACE2).scale(0.46f);
         playBtn.setContentDescription("تشغيل");
         playBtn.setOnClickListener(v -> togglePlay());
-        tr.addView(playBtn, transportLp(60));
-        IconButton fwd = new IconButton(this, Icons.FORWARD, "5 ث").scale(0.42f);
-        fwd.setOnClickListener(v -> onSeek(engine.position() + 5L * SR));
-        tr.addView(fwd, transportLp(64));
-        root.addView(tr);
+        recBtn = new IconButton(this, Icons.RECORD, null).color(0xFFFFFFFF).background(Theme.RED).scale(0.6f);
+        recBtn.setContentDescription("تسجيل");
+        recBtn.setOnClickListener(v -> toggleRecord());
+        IconButton toStart = new IconButton(this, Icons.TO_START, null).background(Theme.SURFACE2).scale(0.4f);
+        toStart.setContentDescription("البداية");
+        toStart.setOnClickListener(v -> onSeek(0));
+        IconButton fwd = new IconButton(this, Icons.FWD5, null).scale(0.56f);
+        fwd.setContentDescription("تقديم 5 ثواني");
+        fwd.setOnClickListener(v -> onSeek(Math.min(project.duration(), engine.position() + 5L * SR)));
+        IconButton[] keys = {rew, playBtn, recBtn, toStart, fwd};
+        int[] sizes = {50, 56, 70, 56, 50};
+        for (int i = 0; i < keys.length; i++) {
+            FrameLayout cell = new FrameLayout(this);
+            cell.addView(keys[i], new FrameLayout.LayoutParams(Theme.dp(this, sizes[i]), Theme.dp(this, sizes[i]), Gravity.CENTER));
+            tr.addView(cell, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        }
+        LinearLayout.LayoutParams trlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Theme.dp(this, 80));
+        trlp.setMargins(Theme.dp(this, 14), Theme.dp(this, 4), Theme.dp(this, 14), Theme.dp(this, 14));
+        root.addView(tr, trlp);
         return root;
     }
 
     private LinearLayout.LayoutParams sq(int dp) { return new LinearLayout.LayoutParams(Theme.dp(this, dp), Theme.dp(this, dp)); }
 
-    private LinearLayout.LayoutParams transportLp(int dp) {
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(Theme.dp(this, dp), Theme.dp(this, dp));
-        lp.setMargins(Theme.dp(this, 2), 0, Theme.dp(this, 2), 0);
-        return lp;
+    private void showTime(long pos) {
+        String s = Theme.time(pos, SR, true);
+        int dot = s.lastIndexOf('.');
+        timeText.setText(s.substring(0, dot));
+        tenthText.setText(s.substring(dot));
     }
 
     private IconButton tool(int icon, String label, int color, Runnable action) {
-        IconButton b = new IconButton(this, icon, label).color(color).scale(0.42f);
+        IconButton b = new IconButton(this, icon, label).color(color).scale(0.5f);
         b.setOnClickListener(v -> {
             v.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
             action.run();
         });
-        b.setLayoutParams(new LinearLayout.LayoutParams(Theme.dp(this, 60), Theme.dp(this, 58)));
+        b.setLayoutParams(new LinearLayout.LayoutParams(Theme.dp(this, 62), ViewGroup.LayoutParams.MATCH_PARENT));
         return b;
     }
 
@@ -374,17 +388,16 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setPadding(Theme.dp(this, 4), Theme.dp(this, 7), Theme.dp(this, 4), Theme.dp(this, 5));
         splitBtn = tool(Icons.SPLIT, "تقسيم", Theme.TEXT, this::split);
-        selectBtn = tool(Icons.SILENCE, "تحديد", Theme.TEXT, this::toggleSelectMode);
-        joinBtn = tool(Icons.JOIN, "دمج", Theme.GREEN, this::joinPieces);
-        pasteBtn = tool(Icons.IMPORT, "لصق", Theme.ACCENT2, this::paste);
-        beatBtn = tool(Icons.VOICE, "الإيقاع", Theme.ACCENT2, () -> {
+        selectBtn = tool(Icons.SELECT, "تحديد", Theme.TEXT, this::toggleSelectMode);
+        joinBtn = tool(Icons.JOIN, "دمج", Theme.TEXT, this::joinPieces);
+        pasteBtn = tool(Icons.IMPORT, "لصق", Theme.TEXT, this::paste);
+        beatBtn = tool(Icons.NOTE, "الإيقاع", Theme.TEXT, () -> {
             Track bt = firstLoopTrack();
             if (bt == null) { Dialogs.toast(this, "ما فيه مسار إيقاع"); return; }
             beatPanel(bt);
         });
-        View[] all = {tool(Icons.WAND, "أدوات", Theme.ACCENT, this::toolsSheet),
-                tool(Icons.GATE, "الضوضاء", Theme.AMBER, this::noisePrintDialog),
-                tool(Icons.SFX, "مؤثرات", Theme.ACCENT2, this::sfxSheet),
+        View[] all = {tool(Icons.WAND, "أدوات", Theme.TEXT, this::toolsSheet),
+                tool(Icons.SFX, "مؤثرات", Theme.TEXT, this::sfxSheet),
                 selectBtn, splitBtn, pasteBtn, joinBtn, beatBtn,
                 tool(Icons.MORE, "المزيد", Theme.TEXT, this::moreSheet)};
         for (View v : all) {
@@ -415,14 +428,14 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
     }
 
     private View buildClipBar() {
-        clipJoinBtn = editTool(Icons.JOIN, "دمج", Theme.GREEN, this::joinPieces);
-        return scrollBar(Theme.alpha(Theme.ACCENT, 0.10f),
+        clipJoinBtn = editTool(Icons.JOIN, "دمج", Theme.TEXT, this::joinPieces);
+        return scrollBar(
                 tool(Icons.CHECK, "تم", Theme.ACCENT2, this::doneWithClip),
                 editTool(Icons.SPLIT, "تقسيم", Theme.TEXT, this::split),
                 editTool(Icons.DELETE, "حذف", Theme.RED, this::delete),
                 clipJoinBtn,
                 editTool(Icons.VOLUME, "مستوى", Theme.TEXT, this::gainDialog),
-                tool(Icons.WAND, "أدوات", Theme.ACCENT, this::toolsSheet),
+                tool(Icons.WAND, "أدوات", Theme.TEXT, this::toolsSheet),
                 editTool(Icons.FADE, "تلاشي", Theme.TEXT, this::fadeDialog),
                 editTool(Icons.DUPLICATE, "تكرار", Theme.TEXT, this::duplicate),
                 editTool(Icons.TO_START, "للمؤشر", Theme.TEXT, this::clipToPlayhead),
@@ -431,18 +444,18 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
     }
 
     private View buildRangeBar() {
-        return scrollBar(Theme.alpha(Theme.ACCENT2, 0.10f),
+        return scrollBar(
                 tool(Icons.CLOSE, "إلغاء", Theme.TEXT2, () -> { timeline.clearRange(); updateUi(); }),
                 tool(Icons.PLAY, "تشغيل", Theme.ACCENT2, this::playSelection),
                 editTool(Icons.RIPPLE, "حذف وسحب", Theme.RED, this::rippleDelete),
-                tool(Icons.WAND, "أدوات", Theme.ACCENT, this::toolsSheet),
+                tool(Icons.WAND, "أدوات", Theme.TEXT, this::toolsSheet),
                 editTool(Icons.SPLIT, "قص", Theme.TEXT, this::cutSelection),
                 tool(Icons.DUPLICATE, "نسخ", Theme.TEXT, this::copySelection),
                 editTool(Icons.SILENCE, "كتم", Theme.TEXT, this::silenceRange),
-                editTool(Icons.JOIN, "دمج", Theme.GREEN, this::joinPieces));
+                editTool(Icons.JOIN, "دمج", Theme.TEXT, this::joinPieces));
     }
 
-    private View scrollBar(int tint, View... tools) {
+    private View scrollBar(View... tools) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setPadding(Theme.dp(this, 4), Theme.dp(this, 7), Theme.dp(this, 4), Theme.dp(this, 5));
@@ -450,7 +463,6 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         HorizontalScrollView hs = new HorizontalScrollView(this);
         hs.setHorizontalScrollBarEnabled(false);
         hs.setFillViewport(true);
-        hs.setBackgroundColor(tint);
         hs.addView(row);
         return hs;
     }
@@ -472,7 +484,7 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         s.setOrientation(LinearLayout.HORIZONTAL);
         s.setGravity(Gravity.CENTER_VERTICAL);
         s.setPaddingRelative(Theme.dp(this, 16), Theme.dp(this, 6), Theme.dp(this, 6), Theme.dp(this, 6));
-        s.setBackground(Theme.outlined(0xF5262636, Theme.STROKE, Theme.dpf(this, 16), Theme.dp(this, 1)));
+        s.setBackground(Theme.outlined(0xFA2A2A38, Theme.STROKE, Theme.dpf(this, 16), Theme.dp(this, 1)));
         snackText = Theme.text(this, "", 13.5f, Theme.TEXT, false);
         s.addView(snackText, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         TextView u = Theme.text(this, "تراجع ↶", 14, Theme.ACCENT2, true);
@@ -577,23 +589,23 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         showBar(st == AudioEngine.State.RECORDING ? mainBar : range ? rangeBar : clip != null ? clipBar : mainBar);
         selectBtn.color(timeline.selectMode ? Theme.ACCENT2 : Theme.TEXT).background(timeline.selectMode ? Theme.alpha(Theme.ACCENT2, 0.16f) : 0);
         timeText.setTextColor(st == AudioEngine.State.RECORDING ? Theme.RED : Theme.TEXT);
-        timeText.setText(Theme.time(engine.position(), SR, true));
+        showTime(engine.position());
         updateMicChip();
-        meter.setVisibility(st == AudioEngine.State.RECORDING ? View.VISIBLE : View.GONE);
-        hint.setVisibility(st == AudioEngine.State.RECORDING ? View.INVISIBLE : View.VISIBLE);
+        boolean rec = st == AudioEngine.State.RECORDING;
+        boolean about = !rec && (range || timeline.selectMode || clip != null);
+        meter.setVisibility(rec ? View.VISIBLE : View.INVISIBLE);
+        hint.setVisibility(about ? View.VISIBLE : View.INVISIBLE);
+        micChip.setVisibility(about ? View.INVISIBLE : View.VISIBLE);
+        tenthText.setTextColor(rec ? Theme.RED : Theme.TEXT3);
         if (st != AudioEngine.State.RECORDING) meter.reset();
         if (range) {
             hint.setText("محدد " + Theme.time(timeline.selB - timeline.selA, SR, true) + " — وش تبي تسوي فيه؟");
         } else if (timeline.selectMode) {
             hint.setText("اسحب على المسار وحدد الجزء");
         } else if (clip != null) {
-            hint.setText("يبدأ " + Theme.time(clip.start, SR, true) + "  •  اسحبه لتحريكه، وأطرافه لقصّه");
-        } else if (project.duration() == 0) {
-            hint.setText("اضغط الزر الأحمر وابدأ الكلام");
-        } else {
-            hint.setText("اضغط على مقطع لتعديله، ومطوّل لترتيبه");
+            hint.setText("يبدأ " + Theme.time(clip.start, SR, true) + "  •  مطوّل لتحريكه، وأطرافه لقصّه");
         }
-        timeline.invalidate();
+        timeline.projectChanged();
     }
 
     private void hideCountdown() { if (countdown != null) countdown.setVisibility(View.GONE); }
@@ -603,7 +615,7 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         public void doFrame(long t) {
             if (engine == null || !engine.isBusy()) { ticking = false; hideCountdown(); updateUi(); return; }
             long pos = engine.position();
-            timeText.setText(Theme.time(pos, SR, true));
+            showTime(pos);
             if (playUntil >= 0 && engine.state() == AudioEngine.State.PLAYING && pos >= playUntil) {
                 playUntil = -1;
                 engine.stop();
@@ -613,7 +625,7 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
                 countdown.setVisibility(View.VISIBLE);
                 countdown.setText(String.valueOf((pre + SR - 1) / SR));
             } else if (countdown.getVisibility() == View.VISIBLE) countdown.setVisibility(View.GONE);
-            timeline.follow(pos);
+            timeline.invalidate();
             if ((t / 500_000_000L) != lastChipTick) { lastChipTick = t / 500_000_000L; updateMicChip(); }
             Choreographer.getInstance().postFrameCallback(this);
         }
@@ -655,7 +667,7 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
 
     @Override
     public void onSeek(long pos) {
-        pos = Math.max(0, pos);
+        pos = Math.max(0, Math.min(pos, timeline.lastPos()));
         AudioEngine.State st = engine.state();
         if (st == AudioEngine.State.RECORDING) return;
         if (st == AudioEngine.State.PLAYING) {
@@ -665,7 +677,6 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         } else {
             engine.seek(pos);
         }
-        timeline.ensureVisible(pos);
         updateUi();
     }
 
@@ -676,7 +687,7 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         if (engine.state() == AudioEngine.State.RECORDING) return;
         if (engine.state() == AudioEngine.State.PLAYING) { engine.stop(); resumeAfterScrub = true; }
         engine.seek(Math.max(0, pos));
-        timeText.setText(Theme.time(engine.position(), SR, true));
+        showTime(engine.position());
         timeline.invalidate();
     }
 
@@ -692,6 +703,8 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
     public void afterEdit(boolean structural) {
         hideSnack();
         engine.projectChanged(project);
+        // The sound may have become shorter: do not leave the playhead after its end.
+        if (!engine.isBusy() && engine.position() > timeline.lastPos()) engine.seek(timeline.lastPos());
         save();
         updateUi();
     }
@@ -716,7 +729,7 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
                 Dialogs.input(this, "اسم المسار", t.name, n -> { history.save(project); t.name = n; afterEdit(true); })));
         items.add(new Dialogs.Item(Icons.VOLUME, Theme.ACCENT, "صوت المسار", Math.round(t.gainDb) + " dB", () -> {
             Dialogs.Slider s = new Dialogs.Slider(this, "مستوى صوت المسار", -24, 12, 72, t.gainDb, v -> fmtDb(v));
-            Dialogs.panel(this, t.name, s.view, "تم", () -> { history.save(project); t.gainDb = s.get(); afterEdit(true); }, null, null);
+            Dialogs.dock(this, "صوت «" + t.name + "»", null, s.view, null, "تم", () -> { history.save(project); t.gainDb = s.get(); afterEdit(true); }, null, null);
         }));
         if (t.loop && !t.click || t.beatSrc != null)
             items.add(new Dialogs.Item(Icons.FORWARD, Theme.ACCENT2, "سرعة ونغمة الإيقاع",
@@ -728,6 +741,9 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
                     t.loop = !t.loop;
                     afterEdit(true);
                 }));
+        if (project.tracks.size() > 1)
+            items.add(new Dialogs.Item(Icons.VOICE, t.solo ? Theme.GREEN : Theme.TEXT2, t.solo ? "انفراد: شغّال" : "انفراد",
+                    "تسمع هالمسار لحاله", () -> { t.solo = !t.solo; afterEdit(false); }));
         items.add(new Dialogs.Item(Icons.FADE, t.duck ? Theme.GREEN : Theme.TEXT2,
                 t.duck ? "الخفض التلقائي: شغّال" : "خفض تلقائي وقت الكلام",
                 "للموسيقى: تنخفض لحالها لما تتكلم", () -> { history.save(project); t.duck = !t.duck; afterEdit(true);
@@ -846,10 +862,10 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
             head.setOrientation(LinearLayout.HORIZONTAL);
             head.setGravity(Gravity.CENTER_VERTICAL);
             View dot = new View(this);
-            dot.setBackground(Theme.rounded(Theme.trackColor(i), Theme.dpf(this, 5)));
+            dot.setBackground(Theme.rounded(Theme.trackColor(project, i), Theme.dpf(this, 5)));
             head.addView(dot, new LinearLayout.LayoutParams(Theme.dp(this, 10), Theme.dp(this, 10)));
             TextView name = Theme.text(this, t.name, 15, Theme.TEXT, true);
-            name.setPadding(Theme.dp(this, 8), 0, 0, 0);
+            name.setPadding(0, 0, Theme.dp(this, 8), 0);
             head.addView(name, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
             head.addView(toggle("M", t.mute, Theme.AMBER, v -> { t.mute = v; engine.projectChanged(project); timeline.invalidate(); }));
             head.addView(toggle("S", t.solo, Theme.GREEN, v -> { t.solo = v; engine.projectChanged(project); timeline.invalidate(); }));
@@ -862,8 +878,8 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
             lp.bottomMargin = Theme.dp(this, 8);
             box.addView(card, lp);
         }
-        box.addView(Dialogs.note(this, "M كتم، S انفراد، «خفض» يخلي المسار ينخفض لحاله وقت ما تتكلم (للموسيقى). اضغط ▶ وأنت تعدّل عشان تسمع التغيير."));
-        Dialog d = Dialogs.panel(this, "الميكسر", box, "تم", null, null, null);
+        box.addView(Dialogs.note(this, "\u200F«M» كتم، «S» انفراد، و«خفض» يخلي المسار ينخفض لحاله وقت ما تتكلم (للموسيقى). اضغط ▶ وأنت تعدّل عشان تسمع التغيير."));
+        Dialog d = Dialogs.dock(this, "الميكسر", null, box, null, "تم", null, null, null);
         d.setOnDismissListener(x -> {
             try {
                 String after = project.editState().toString();
@@ -1017,7 +1033,6 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         if (ok) {
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
             RecordService.start(this);
-            timeline.ensureVisible(at);
             startTicking();
         }
         updateUi();
@@ -1170,7 +1185,7 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         Dialogs.Slider out = new Dialogs.Slider(this, "اختفاء تدريجي", 0, maxS, 100, c.fadeOut / (float) SR, v -> fmtSec(v));
         box.addView(in.view);
         box.addView(out.view);
-        Dialogs.panel(this, "التلاشي", box, "تطبيق", () -> {
+        Dialogs.dock(this, "التلاشي", null, box, null, "تطبيق", () -> {
             history.save(project);
             c.fadeIn = Math.max(Edits.EDGE_FADE, Math.round(in.get() * SR));
             c.fadeOut = Math.max(Edits.EDGE_FADE, Math.round(out.get() * SR));
@@ -1197,7 +1212,7 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
             s.set(Math.max(-24, Math.min(24, target)));
         });
         box.addView(norm);
-        Dialogs.panel(this, onClip ? "مستوى الصوت" : t.name, box, "تطبيق", () -> {
+        Dialogs.dock(this, onClip ? "مستوى الصوت" : t.name, null, box, null, "تطبيق", () -> {
             history.save(project);
             if (onClip) c.gainDb = s.get(); else t.gainDb = s.get();
             afterEdit(true);
@@ -1237,29 +1252,29 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         if (engine.isBusy() && engine.state() != AudioEngine.State.RECORDING) engine.stop();
         if (engine.state() == AudioEngine.State.RECORDING) { Dialogs.toast(this, "أوقف التسجيل أول"); return; }
         List<Dialogs.Item> clean = new ArrayList<>(), better = new ArrayList<>(), change = new ArrayList<>(), music = new ArrayList<>();
-        clean.add(new Dialogs.Item(Icons.WAND, Theme.GREEN, "سلسلة القناة ⚡", "كل أدواتك المفضلة بضغطة وحدة", fx(this::chainDialog, false)));
-        clean.add(new Dialogs.Item(Icons.SILENCE, Theme.AMBER, "إزالة الصمت", "يشيل الفراغات بين الكلام ويدمج الصوت قطعة وحدة", () -> videoGuard("«إزالة الصمت»", null, fx(this::silenceDialog, false))));
-        clean.add(new Dialogs.Item(Icons.GATE, Theme.AMBER, "إزالة الضوضاء بعينة", "تحدد مكان الضوضاء (مكيف، مروحة) وتنشال من التسجيل كله", this::noisePrintDialog));
-        clean.add(new Dialogs.Item(Icons.WAND, Theme.ACCENT, "إزالة الضوضاء بالذكاء الاصطناعي", "تلقائي، للضجة المتغيرة (شارع، ناس)", fx(this::denoiseDialog, false)));
+        clean.add(new Dialogs.Item(Icons.WAND, Theme.ACCENT2, "سلسلة القناة ⚡", "كل أدواتك المفضلة بضغطة وحدة", fx(this::chainDialog, false)));
+        clean.add(new Dialogs.Item(Icons.SILENCE, Theme.ACCENT2, "إزالة الصمت", "يشيل الفراغات بين الكلام ويدمج الصوت قطعة وحدة", () -> videoGuard("«إزالة الصمت»", null, fx(this::silenceDialog, false))));
+        clean.add(new Dialogs.Item(Icons.GATE, Theme.ACCENT2, "إزالة الضوضاء بعينة", "تحدد مكان الضوضاء (مكيف، مروحة) وتنشال من التسجيل كله", this::noisePrintDialog));
+        clean.add(new Dialogs.Item(Icons.WAND, Theme.ACCENT2, "إزالة الضوضاء بالذكاء الاصطناعي", "تلقائي، للضجة المتغيرة (شارع، ناس)", fx(this::denoiseDialog, false)));
         clean.add(new Dialogs.Item(Icons.VOICE, Theme.ACCENT2, "إزالة صدى الغرفة", "يخفف الرنّة والصدى", fx(this::dereverbDialog, false)));
         clean.add(new Dialogs.Item(Icons.FADE, Theme.ACCENT2, "مزيل الصفير (De-esser)", "يخفف حدّة السين والشين والصاد", fx(this::deEsserDialog, false)));
         clean.add(new Dialogs.Item(Icons.WAND, Theme.ACCENT2, "مزيل طقطقة الفم", "أصوات الريق والشفايف القصيرة", fx(this::deClickDialog, false)));
-        clean.add(new Dialogs.Item(Icons.VOLUME, Theme.AMBER, "مزيل الطنين الكهربائي", "طنين الكهرباء والشواحن، يلقاه لحاله", fx(this::deHumDialog, false)));
-        clean.add(new Dialogs.Item(Icons.GATE, Theme.GREEN, "بوابة الضوضاء", "تكتم الضجة الخفيفة بين الكلام", fx(this::gateDialog, false)));
+        clean.add(new Dialogs.Item(Icons.VOLUME, Theme.ACCENT2, "مزيل الطنين الكهربائي", "طنين الكهرباء والشواحن، يلقاه لحاله", fx(this::deHumDialog, false)));
+        clean.add(new Dialogs.Item(Icons.GATE, Theme.ACCENT2, "بوابة الضوضاء", "تكتم الضجة الخفيفة بين الكلام", fx(this::gateDialog, false)));
 
-        better.add(new Dialogs.Item(Icons.MIC, Theme.ACCENT, "صوت إذاعي بضغطة", "فلتر + كمبرسر + وضوح، جاهز", fx(this::broadcastDialog, false)));
+        better.add(new Dialogs.Item(Icons.MIC, Theme.ACCENT2, "صوت إذاعي بضغطة", "فلتر + كمبرسر + وضوح، جاهز", fx(this::broadcastDialog, false)));
         better.add(new Dialogs.Item(Icons.VOICE, Theme.ACCENT2, "تخفيف الصوت الحلقي", "يريّح النبرة اللي طالعة من الحنجرة وينعّم الهمزة", fx(this::throatDialog, false)));
-        better.add(new Dialogs.Item(Icons.LEVEL, Theme.GREEN, "توحيد مستوى الصوت (Normalize)", "يخلي صوتك بنفس مستوى يوتيوب أو البودكاست", fx(this::normalizeDialog, false)));
+        better.add(new Dialogs.Item(Icons.LEVEL, Theme.ACCENT2, "توحيد مستوى الصوت (Normalize)", "يخلي صوتك بنفس مستوى يوتيوب أو البودكاست", fx(this::normalizeDialog, false)));
         better.add(new Dialogs.Item(Icons.VOLUME, Theme.ACCENT2, "كمبرسر (Compressor)", "يقرّب الصوت العالي من الواطي", fx(this::compressorDialog, false)));
-        better.add(new Dialogs.Item(Icons.TRACK, Theme.AMBER, "إيكولايزر (EQ)", "باس، وسط، حدّة، وقص الطنين", fx(this::eqDialog, false)));
+        better.add(new Dialogs.Item(Icons.TRACK, Theme.ACCENT2, "إيكولايزر (EQ)", "باس، وسط، حدّة، وقص الطنين", fx(this::eqDialog, false)));
 
-        change.add(new Dialogs.Item(Icons.VOICE, Theme.ACCENT, "مغيّر الهوية", "صوت طبيعي بس ما يتعرّف عليك", fx(this::voiceDialog, false)));
-        change.add(new Dialogs.Item(Icons.VOICE, Theme.GREEN, "صدى وريفيرب", "صدى، غرفة، قاعة", fx(this::spaceDialog, true)));
+        change.add(new Dialogs.Item(Icons.VOICE, Theme.ACCENT2, "مغيّر الهوية", "صوت طبيعي بس ما يتعرّف عليك", fx(this::voiceDialog, false)));
+        change.add(new Dialogs.Item(Icons.VOICE, Theme.ACCENT2, "صدى وريفيرب", "صدى، غرفة، قاعة", fx(this::spaceDialog, true)));
         change.add(new Dialogs.Item(Icons.FORWARD, Theme.ACCENT2, "التسريع والتبطيء", "أسرع أو أبطأ بنفس طبقة الصوت", () -> videoGuard("«التسريع والتبطيء»", null, fx(this::tempoDialog, true))));
         if (timeline.hasRange())
-            change.add(new Dialogs.Item(Icons.SILENCE, Theme.TEXT2, "كتم الجزء المحدد", "يحوّل الجزء المحدد لصمت", this::silenceRange));
+            change.add(new Dialogs.Item(Icons.SILENCE, Theme.ACCENT2, "كتم الجزء المحدد", "يحوّل الجزء المحدد لصمت", this::silenceRange));
 
-        music.add(new Dialogs.Item(Icons.LEVEL, Theme.AMBER, "مترونوم", "نقرات على السرعة اللي تبيها، ما تطلع في التصدير", this::metronomeDialog));
+        music.add(new Dialogs.Item(Icons.LEVEL, Theme.ACCENT2, "مترونوم", "نقرات على السرعة اللي تبيها، ما تطلع في التصدير", this::metronomeDialog));
         Track lt = firstLoopTrack();
         if (lt != null)
             music.add(new Dialogs.Item(Icons.FORWARD, Theme.ACCENT2, "سرعة ونغمة الإيقاع", "غيّر الـ BPM والنغمة ويبقى يتكرر", () -> beatPanel(lt)));
@@ -1272,11 +1287,11 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         if (engine.state() == AudioEngine.State.RECORDING) { Dialogs.toast(this, "أوقف التسجيل أول"); return; }
         List<Dialogs.Item> items = new ArrayList<>();
         items.add(new Dialogs.Item(Icons.IMPORT, Theme.ACCENT2, "استيراد ملفات صوت", "صوت أو فيديو، ملف أو أكثر", this::pickImport));
-        items.add(new Dialogs.Item(Icons.LEVEL, Theme.GREEN, "الميكسر", "مستوى كل مسار، والكتم والخفض التلقائي", this::mixerPanel));
-        items.add(new Dialogs.Item(Icons.VOLUME, Theme.ACCENT, "مستوى المسار المحدد", null, this::gainDialog));
-        items.add(new Dialogs.Item(Icons.PLUS, Theme.AMBER, "علامة عند المؤشر", "تعلّم مكان ترجع له بعدين", this::addMarker));
-        items.add(new Dialogs.Item(Icons.TRACK, Theme.TEXT2, "مسار جديد", null, this::onAddTrack));
-        items.add(new Dialogs.Item(Icons.SETTINGS, Theme.TEXT2, "الإعدادات", "المايك وطريقة التسجيل", this::settingsDialog));
+        items.add(new Dialogs.Item(Icons.LEVEL, Theme.ACCENT2, "الميكسر", "مستوى كل مسار، والكتم والخفض التلقائي", this::mixerPanel));
+        items.add(new Dialogs.Item(Icons.VOLUME, Theme.ACCENT2, "مستوى المسار المحدد", null, this::gainDialog));
+        items.add(new Dialogs.Item(Icons.PLUS, Theme.ACCENT2, "علامة عند المؤشر", "تعلّم مكان ترجع له بعدين", this::addMarker));
+        items.add(new Dialogs.Item(Icons.TRACK, Theme.ACCENT2, "مسار جديد", null, this::onAddTrack));
+        items.add(new Dialogs.Item(Icons.SETTINGS, Theme.ACCENT2, "الإعدادات", "المايك وطريقة التسجيل", this::settingsDialog));
         Dialogs.sheet(this, "المزيد", items);
     }
 
@@ -1299,10 +1314,10 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         box.setOrientation(LinearLayout.VERTICAL);
         box.addView(Dialogs.note(this, "بين المقاطع فراغات مجموعها " + fmtSec(gaps / (float) SR) + ". وش أسوي فيها؟"));
         box.addView(Dialogs.chips(this, new String[]{"خلّها مثل ما هي", "شيلها وقرّب المقاطع"}, 0, i -> close[0] = i == 1));
-        Dialogs.panel(this, "دمج المقاطع", box, "دمج", () -> {
+        Dialogs.dock(this, "دمج المقاطع", null, box, null, "دمج", () -> {
             if (close[0]) videoGuard("إزالة الفراغات", null, () -> runJoin(t, sp, true));
             else runJoin(t, sp, false);
-        }, "إلغاء", null);
+        }, null, null);
     }
 
     private void runJoin(Track t, long[] sp, boolean closeGaps) {
@@ -1393,7 +1408,6 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
                 timeline.selectedClipId = c.id;
                 afterEdit(true);
                 timeline.ensureTrackVisible(timeline.selectedTrack);
-                timeline.ensureVisible(pos);
                 snack("انضاف «" + item.name + "» عند " + Theme.time(pos, SR, true));
             });
         });
@@ -1589,34 +1603,76 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         };
     }
 
-    /** "Preview" and "Original" buttons for the first seconds of the target. */
-    private View previewRow(Target g, Supplier<Job> job) {
+    /** Play button and before/after switch. Switching while it plays goes on at the same word. */
+    private View previewBar(Target g, Supplier<Job> job, TextView status) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setPadding(0, Theme.dp(this, 10), 0, 0);
-        TextView status = Theme.text(this, "", 12.5f, Theme.TEXT2, false);
-        TextView after = Dialogs.button(this, "▶ اسمع النتيجة", true, () -> previewRun(g, job.get(), false, status));
-        TextView before = Dialogs.button(this, "الأصلي", false, () -> previewRun(g, null, true, status));
-        TextView stop = Dialogs.button(this, "■", false, () -> { preview.stop(); status.setText(""); });
-        row.addView(after);
-        row.addView(new View(this), new LinearLayout.LayoutParams(Theme.dp(this, 8), 1));
-        row.addView(before);
-        row.addView(new View(this), new LinearLayout.LayoutParams(Theme.dp(this, 8), 1));
-        row.addView(stop);
-        LinearLayout col = new LinearLayout(this);
-        col.setOrientation(LinearLayout.VERTICAL);
-        col.addView(row);
-        status.setPadding(0, Theme.dp(this, 6), 0, 0);
-        col.addView(status);
-        return col;
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        final boolean[] before = {false}, on = {false};
+        IconButton play = new IconButton(this, Icons.PLAY, null).background(Theme.SURFACE2).scale(0.44f);
+        play.setContentDescription("اسمع النتيجة");
+        TextView[] seg = new TextView[2];
+        String[] names = {"بعد", "قبل"};
+        Runnable style = () -> {
+            for (int i = 0; i < 2; i++) {
+                boolean sel = (i == 1) == before[0];
+                seg[i].setBackground(sel ? Theme.rounded(Theme.TEXT, Theme.dpf(this, 20)) : null);
+                seg[i].setTextColor(sel ? Theme.BG : Theme.TEXT2);
+            }
+            play.icon(on[0] ? Icons.STOP : Icons.PLAY);
+        };
+        final Runnable[] watch = new Runnable[1];
+        watch[0] = () -> {
+            if (!on[0]) return;
+            if (!previewBusy.get() && !preview.isPlaying()) { on[0] = false; status.setText(""); style.run(); return; }
+            play.postDelayed(watch[0], 150);
+        };
+        java.util.function.Consumer<Boolean> start = keep -> {
+            Job j = before[0] ? null : job.get();
+            if (j == null && !before[0]) return;
+            on[0] = true;
+            style.run();
+            previewRun(g, j, before[0], status, keep);
+            play.removeCallbacks(watch[0]);
+            play.postDelayed(watch[0], 300);
+        };
+        play.setOnClickListener(v -> {
+            if (on[0]) { on[0] = false; preview.stop(); status.setText(""); style.run(); }
+            else start.accept(false);
+        });
+        row.addView(play, new LinearLayout.LayoutParams(Theme.dp(this, 50), Theme.dp(this, 50)));
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.HORIZONTAL);
+        int p = Theme.dp(this, 4);
+        box.setPadding(p, p, p, p);
+        box.setBackground(Theme.rounded(Theme.SURFACE2, Theme.dpf(this, 24)));
+        for (int i = 0; i < 2; i++) {
+            final boolean b = i == 1;
+            seg[i] = Theme.text(this, names[i], 14, Theme.TEXT2, true);
+            seg[i].setGravity(Gravity.CENTER);
+            seg[i].setOnClickListener(v -> {
+                if (before[0] == b && on[0]) return;
+                before[0] = b;
+                start.accept(on[0]);
+                style.run();
+            });
+            box.addView(seg[i], new LinearLayout.LayoutParams(Theme.dp(this, 56), ViewGroup.LayoutParams.MATCH_PARENT));
+        }
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, Theme.dp(this, 48));
+        lp.setMarginStart(Theme.dp(this, 8));
+        row.addView(box, lp);
+        style.run();
+        return row;
     }
 
     private final AtomicBoolean previewBusy = new AtomicBoolean();
+    private volatile int previewSerial;
 
-    private void previewRun(Target g, Job job, boolean original, TextView status) {
-        preview.stop();
-        if (!previewBusy.compareAndSet(false, true)) return;
-        status.setText(original ? "" : "جاري التحضير…");
+    private void previewRun(Target g, Job job, boolean original, TextView status, boolean keepPlace) {
+        if (!keepPlace) preview.stop();
+        final int serial = ++previewSerial;
+        previewBusy.set(true);
+        status.setText(original ? "" : "أحضّر…");
         final long ctx = FxRunner.defaultContext();
         // Preview from the playhead when it is inside the target, else from its start.
         long ph = engine.position();
@@ -1630,14 +1686,15 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
                 int lead = (int) (from - start);
                 float[] in = FxRunner.render(g.snapshot, start, lead + n, sources);
                 float[] out = original ? in : job.preview(in, lead, from);
-                preview.play(out);
+                if (serial == previewSerial) preview.play(out, keepPlace ? preview.position() : 0);
             } catch (Throwable e) {
                 err = e.getMessage() == null ? e.toString() : e.getMessage();
             }
+            if (serial != previewSerial) return;   // another one was asked for meanwhile
             previewBusy.set(false);
             final String fe = err;
-            String where = fromHead ? "١٠ ثواني من المؤشر" : "أول ١٠ ثواني";
-            runOnUiThread(() -> status.setText(fe == null ? (original ? "تسمع الأصلي (" + where + ")" : "تسمع النتيجة (" + where + ")") : "خطأ: " + fe));
+            String where = fromHead ? "10 ثواني من المؤشر" : "أول 10 ثواني";
+            runOnUiThread(() -> status.setText(fe == null ? where : "خطأ: " + fe));
         });
     }
 
@@ -1695,13 +1752,19 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         return box;
     }
 
+    private void stopPreview() {
+        previewSerial++;
+        previewBusy.set(false);
+        preview.stop();
+    }
+
     private void showFx(String title, LinearLayout box, Target g, Supplier<Job> job, String working, Runnable beforeApply) {
-        box.addView(previewRow(g, job));
-        toolPanel = Dialogs.panel(this, title, box, "تطبيق", () -> {
+        TextView status = Theme.text(this, "", 12.5f, Theme.TEXT2, false);
+        toolPanel = Dialogs.dock(this, title, status, box, previewBar(g, job, status), "تطبيق", () -> {
             if (beforeApply != null) beforeApply.run();
             apply(g, working, job.get());
-        }, "إغلاق", null);
-        toolPanel.setOnDismissListener(d -> preview.stop());
+        }, null, null);
+        toolPanel.setOnDismissListener(d -> stopPreview());
     }
 
     // ---- cleaning
@@ -1812,10 +1875,10 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         Switch join = styledSwitch("ادمج الصوت قطعة وحدة بعدها", prefs.silenceJoin());
         box.addView(join);
         box.addView(Dialogs.note(this, "مع الدمج أي تأثير تحطه بعدين يمشي على الصوت كله. طفّه لو تبي تعدّل كل قطعة لحالها. مستوى الصمت محسوب تلقائيًا (" + Math.round(auto) + " dB)."));
-        toolPanel = Dialogs.panel(this, "إزالة الصمت", box, "تطبيق", () -> {
+        toolPanel = Dialogs.dock(this, "إزالة الصمت", null, box, null, "تطبيق", () -> {
             prefs.silenceJoin(join.isChecked());
             runSilence(g, thr.get(), minLen.get(), keep.get(), join.isChecked());
-        }, "إغلاق", null);
+        }, null, null);
     }
 
     /** The parts to cut from found pauses, keeping `keepSec` of each. */
@@ -1963,7 +2026,7 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         final int[] mode = {0};
         box.addView(Dialogs.chips(this, new String[]{"‎−16 LUFS", "‎−14 LUFS", "ذروة ‎−1 dB"}, 0, i -> mode[0] = i));
         box.addView(Dialogs.note(this, "‎−16 LUFS مناسب للكلام والبودكاست، و‎−14 LUFS نفس مستوى يوتيوب. «الذروة» يرفع لين أعلى نقطة توصل ‎−1 dB."));
-        toolPanel = Dialogs.panel(this, "توحيد مستوى الصوت", box, "تطبيق", () -> runNormalize(g, mode[0]), "إغلاق", null);
+        toolPanel = Dialogs.dock(this, "توحيد مستوى الصوت", null, box, null, "تطبيق", () -> runNormalize(g, mode[0]), null, null);
     }
 
     private void runNormalize(Target g, int mode) {
@@ -2182,7 +2245,7 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         row.addView(Dialogs.button(this, "■", false, () -> { preview.stop(); pstatus.setText(""); }));
         box.addView(row);
         box.addView(pstatus);
-        Dialogs.panel(this, "سرعة ونغمة الإيقاع", box, "تطبيق", () -> applyBeat(t, speed.get() / 100f, key.get()), "إغلاق", null)
+        Dialogs.dock(this, "سرعة ونغمة الإيقاع", null, box, null, "تطبيق", () -> applyBeat(t, speed.get() / 100f, key.get()), null, null)
                 .setOnDismissListener(d -> preview.stop());
     }
 
@@ -2315,7 +2378,7 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
             afterEdit(true);
             Dialogs.toast(this, "المترونوم على " + Math.round(b) + " BPM ✓");
         };
-        Dialogs.panel(this, "مترونوم", box, existing == null ? "إضافة" : "تحديث", build, "إغلاق", null);
+        Dialogs.dock(this, "مترونوم", null, box, null, existing == null ? "إضافة" : "تحديث", build, null, null);
     }
 
     // ---- noise print
@@ -2431,28 +2494,19 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         Target whole = new Target();
         whole.track = t; whole.snapshot = snap; whole.from = from; whole.to = to; whole.label = "«" + t.name + "» كامل";
         TextView pstatus = Theme.text(this, "", 12.5f, Theme.TEXT2, false);
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setPadding(0, Theme.dp(this, 10), 0, 0);
-        row.addView(Dialogs.button(this, "▶ اسمع النتيجة", true, () -> {
+        View listen = previewBar(whole, () -> {
             NoiseReduce.Profile pr = learn.get();
-            if (pr == null) { Dialogs.toast(this, "حدد جزء الضوضاء أول"); return; }
+            if (pr == null) { Dialogs.toast(this, "حدد جزء الضوضاء أول"); return null; }
             float am = amount.get();
-            previewRun(whole, stream(() -> new NoiseReduce(pr, am, 6f, SR)), false, pstatus);
-        }));
-        row.addView(new View(this), new LinearLayout.LayoutParams(Theme.dp(this, 8), 1));
-        row.addView(Dialogs.button(this, "الأصلي", false, () -> previewRun(whole, null, true, pstatus)));
-        row.addView(new View(this), new LinearLayout.LayoutParams(Theme.dp(this, 8), 1));
-        row.addView(Dialogs.button(this, "■", false, () -> { preview.stop(); pstatus.setText(""); }));
-        box.addView(row);
-        box.addView(pstatus);
-        Dialogs.panel(this, "إزالة ضوضاء ثابتة", box, "شيلها من التسجيل كله", () -> {
+            return stream(() -> new NoiseReduce(pr, am, 6f, SR));
+        }, pstatus);
+        Dialogs.dock(this, "إزالة الضوضاء", pstatus, box, listen, "تطبيق", () -> {
             NoiseReduce.Profile pr = learn.get();
             if (pr == null) { Dialogs.toast(this, "حدد جزء الضوضاء أول"); return; }
             project.noiseProfile = pr.db;
             float am = amount.get();
             apply(whole, "أشيل الضوضاء من التسجيل كله…", stream(() -> new NoiseReduce(pr, am, 6f, SR)));
-        }, "إغلاق", null).setOnDismissListener(d -> preview.stop());
+        }, null, null).setOnDismissListener(d -> stopPreview());
     }
 
     // ---- echo and reverb
@@ -2536,7 +2590,7 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
             prefs.chain(cfg.toJson());
         };
         final Dialog[] d = new Dialog[1];
-        d[0] = toolPanel = Dialogs.panel(this, "سلسلة القناة", box, "طبّق الحين", () -> {
+        d[0] = toolPanel = Dialogs.dock(this, "سلسلة القناة", null, box, null, "طبّق الحين", () -> {
             read.run();
             if (cfg.steps() == 0) { Dialogs.toast(this, "شغّل أداة وحدة على الأقل"); return; }
             if (cfg.silence) videoGuard("«إزالة الصمت» في السلسلة", null, () -> runChain(g, cfg));
@@ -2711,7 +2765,7 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         box.setOrientation(LinearLayout.VERTICAL);
         box.addView(Dialogs.note(this, "اخترت " + uris.size() + " ملفات. وين أحطها؟"));
         box.addView(Dialogs.chips(this, new String[]{"ورا بعض في مسار واحد", "كل ملف بمسار"}, 0, i -> choice[0] = i));
-        Dialogs.panel(this, "استيراد", box, "استيراد", () -> runImport(uris, choice[0] == 1), "إلغاء", null);
+        Dialogs.dock(this, "استيراد", null, box, null, "استيراد", () -> runImport(uris, choice[0] == 1), null, null);
     }
 
     private void runImport(List<Uri> uris, boolean trackPerFile) {
@@ -2776,7 +2830,7 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         }
         afterEdit(true);
         timeline.ensureTrackVisible(timeline.selectedTrack);
-        timeline.zoomToFit();
+        timeline.defaultZoom();
     }
 
     // ------------------------------------------------------------------ export
@@ -2805,14 +2859,14 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         box.addView(Dialogs.note(this, hasVideo
                 ? "يخلي مستوى صوتك مثل فيديوهات يوتيوب، بدون تشويه. الفيديو ينحفظ في الاستديو (Movies/AudioStudio) بنفس جودة الصورة، والصوت في Music/AudioStudio."
                 : "يخلي مستوى صوتك مثل فيديوهات يوتيوب، بدون تشويه. الملف ينحفظ في مجلد Music/AudioStudio."));
-        Dialogs.panel(this, "تصدير", box, "تصدير", () -> {
+        Dialogs.dock(this, "تصدير", null, box, null, "تصدير", () -> {
             prefs.exportWav(wav[0]);
             prefs.exportLoud(loud.isChecked());
             if (asVideo[0]) { runExport(0, project.videoLength, null, loud.isChecked() ? -14f : Float.NaN); return; }
             long from = range[0] ? timeline.selA : 0;
             long to = range[0] ? timeline.selB : project.duration();
             runExport(from, to, wav[0] ? Exporter.Format.WAV : Exporter.Format.M4A, loud.isChecked() ? -14f : Float.NaN);
-        }, "إلغاء", null);
+        }, null, null);
     }
 
     private void runExport(long from, long to, Exporter.Format fmt, float lufs) {
@@ -2890,7 +2944,7 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         if (micText == null) return;
         boolean rec = engine.state() == AudioEngine.State.RECORDING;
         String name = currentMicName();
-        micText.setText((rec ? "يسجّل من: " : "المايك: ") + name + (prefs.inputDevice() == 0 && !rec ? " (تلقائي)" : ""));
+        micText.setText((rec ? "يسجّل من " : "") + name);
         micText.setTextColor(rec ? Theme.RED : Theme.TEXT2);
         micIcon.color(rec ? Theme.RED : Theme.TEXT2);
     }
@@ -2971,7 +3025,7 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         box.addView(Dialogs.button(this, "معايرة تلقائية", false, () -> calibrate(lat)));
         box.addView(Dialogs.note(this, (prefs.latencyMeasured() ? "تم القياس. " : "ما انقاس للحين. ")
                 + "المعايرة تشغّل نقرات وتسمعها بالمايك. سوّها بنفس السماعة اللي تسجّل فيها: شغّلها وقرّب سماعة الأذن من مايك الجوال (لا تلبسها)، وخلك في مكان هادي."));
-        Dialogs.panel(this, "الإعدادات", box, "حفظ", () -> {
+        Dialogs.dock(this, "الإعدادات", null, box, null, "حفظ", () -> {
             prefs.micMode(mic[0]);
             prefs.inputDevice(idsList.get(dev[0]));
             prefs.replaceToEnd(replace.isChecked());
@@ -2982,7 +3036,7 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
                 if (Math.abs(lat.get() - prefs.latencyMs()) > 0.5f) prefs.latencyMs(lat.get());
             }
             updateMicChip();
-        }, "إلغاء", null);
+        }, null, null);
     }
 
     private static String deviceName(AudioDeviceInfo d) {

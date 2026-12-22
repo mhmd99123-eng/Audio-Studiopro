@@ -12,6 +12,8 @@ public final class PreviewPlayer {
     private AudioTrack track;
     private Thread loopThread;
     private volatile boolean looping;
+    private int from, length;
+    private long startedAt;
 
     /**
      * Plays the source over and over until stop(). Beats are prepared as seamless loops, so the
@@ -69,7 +71,16 @@ public final class PreviewPlayer {
         loopThread.start();
     }
 
-    public synchronized void play(float[] samples) {
+    public void play(float[] samples) { play(samples, 0); }
+
+    /** How far the sound that is playing has come, in samples (0 when nothing plays). */
+    public synchronized int position() {
+        if (track == null || loopThread != null) return 0;
+        return (int) Math.min(length, from + (System.nanoTime() - startedAt) * Project.SAMPLE_RATE / 1_000_000_000L);
+    }
+
+    /** Plays from sample `at`, so before and after can be compared at the same word. */
+    public synchronized void play(float[] samples, int at) {
         stop();
         if (samples == null || samples.length == 0) return;
         float[] s = new float[samples.length];
@@ -87,7 +98,11 @@ public final class PreviewPlayer {
                     .setTransferMode(AudioTrack.MODE_STATIC)
                     .build();
             track.write(s, 0, s.length, AudioTrack.WRITE_BLOCKING);
+            from = at > 0 && at < s.length ? at : 0;
+            length = s.length;
+            if (from > 0) track.setPlaybackHeadPosition(from);
             track.play();
+            startedAt = System.nanoTime();
         } catch (RuntimeException e) {
             stop();
         }
@@ -95,8 +110,7 @@ public final class PreviewPlayer {
 
     public synchronized boolean isPlaying() {
         if (loopThread != null) return looping;
-        return track != null && track.getPlayState() == AudioTrack.PLAYSTATE_PLAYING
-                && track.getPlaybackHeadPosition() < track.getBufferSizeInFrames();
+        return track != null && track.getPlayState() == AudioTrack.PLAYSTATE_PLAYING && position() < length;
     }
 
     public synchronized void stop() {

@@ -58,7 +58,7 @@ public final class BeatsActivity extends Activity {
         back.setOnClickListener(v -> finish());
         top.addView(back, new LinearLayout.LayoutParams(Theme.dp(this, 44), Theme.dp(this, 44)));
         TextView title = Theme.text(this, "الإيقاعات", 26, Theme.TEXT, true);
-        title.setPadding(Theme.dp(this, 6), 0, 0, 0);
+        title.setPadding(0, 0, Theme.dp(this, 6), 0);
         top.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         root.addView(top);
         TextView sub = Theme.text(this, "اسمع الإيقاع، واضغط «سجّل عليه»: الإيقاع يتكرر بمسار وأنت تسجّل بمسار.", 13.5f, Theme.TEXT2, false);
@@ -162,7 +162,7 @@ public final class BeatsActivity extends Activity {
             row.addView(play, new LinearLayout.LayoutParams(Theme.dp(this, 42), Theme.dp(this, 42)));
             LinearLayout texts = new LinearLayout(this);
             texts.setOrientation(LinearLayout.VERTICAL);
-            texts.setPadding(Theme.dp(this, 10), 0, 0, 0);
+            texts.setPadding(0, 0, Theme.dp(this, 10), 0);
             texts.addView(Theme.text(this, b.name, 15, Theme.TEXT, true));
             texts.addView(Theme.text(this, beatMeta(b), 12, Theme.TEXT2, false));
             row.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));

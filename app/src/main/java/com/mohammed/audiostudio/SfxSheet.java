@@ -104,7 +104,7 @@ final class SfxSheet {
         card.addView(play, new LinearLayout.LayoutParams(Theme.dp(a, 32), Theme.dp(a, 32)));
         LinearLayout texts = new LinearLayout(a);
         texts.setOrientation(LinearLayout.VERTICAL);
-        texts.setPadding(Theme.dp(a, 4), 0, 0, 0);
+        texts.setPadding(0, 0, Theme.dp(a, 4), 0);
         TextView name = Theme.text(a, it.name, 14, Theme.TEXT, true);
         name.setMaxLines(1);
         name.setEllipsize(android.text.TextUtils.TruncateAt.END);
