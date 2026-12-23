@@ -61,7 +61,9 @@ def main():
     pk=[max(abs(v) for v in x[i:i+256]) for i in range(0,len(x),256)]
     open('/tmp/v.pk','wb').write(struct.pack('>i',len(pk))+struct.pack(f'>{len(pk)}f',*pk)); adb('push','/tmp/v.pk','/data/local/tmp/v.pk'); sh('chmod 666 /data/local/tmp/v.pk')
     for d in ('demo','d0','d1'): sh(f'run-as {PKG} cp /data/local/tmp/v.pk files/projects/{d}/sources/v.pk')
-    sh('logcat','-c'); sh('am','start','-n',PKG+'/.MainActivity'); time.sleep(5); shot('00_home')
+    sh('settings','put','global','hide_error_dialogs','1'); sh('logcat','-c'); sh('am','start','-n',PKG+'/.MainActivity'); time.sleep(8)
+    if find('Wait'): tap('Wait',wait=3)
+    shot('00_home')
     den=450/160
     tap('حلقة لوح ناني',wait=3); shot('01_editor')
     swipe=lambda x1,y1,x2,y2,ms: (sh('input','swipe',*map(str,(x1,y1,x2,y2,ms))),time.sleep(1.2))
