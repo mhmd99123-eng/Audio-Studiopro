@@ -64,46 +64,27 @@ def main():
     sh('logcat','-c'); sh('am','start','-n',PKG+'/.MainActivity'); time.sleep(5); shot('00_home')
     den=450/160
     tap('حلقة لوح ناني',wait=3); shot('01_editor')
-    b=[b for t,c,b,k in nodes() if k=='android.view.View' and b[2]-b[0]>=1080 and b[3]-b[1]>600][-1]; say('timeline',b)
-    T=b[1]; lane=T+int((74+32+60)*den); W=1080
     swipe=lambda x1,y1,x2,y2,ms: (sh('input','swipe',*map(str,(x1,y1,x2,y2,ms))),time.sleep(1.2))
-    swipe(900,lane,300,lane,500); shot('02_scrubbed')
-    swipe(900,lane,200,lane,80); shot('03_flung')
-    xy(400,T+int(23*den)); shot('04_map_jump')
-    xy(700,lane); shot('05_clip'); tap('تم')
-    tap('أدوات',wait=1.5); shot('06_tools'); tap('إزالة الصمت',False,wait=2); shot('07_silence'); tap('تطبيق',wait=1); gone('أشيل'); time.sleep(1); shot('08_joined'); say('joined',clips())
-    tap('أدوات',wait=1.5); tap('تحسين'); tap('كمبرسر',False,wait=2.5); shot('09_broadcast'); tap('اسمع النتيجة',wait=3); shot('10_listening'); tap('قبل',wait=1.5); shot('11_before'); tap('إغلاق')
-    tap('مؤثرات',wait=1.5); tap('ضربات'); shot('12_sfx'); tap('إضافة ضربة سينمائية',wait=2.5); shot('13_sfx_added'); say('sfx',clips())
-    st=lambda: [[round(c['start']/SR,2) for c in t['clips']] for t in proj()['tracks']]
-    ys=[(T+int((74+14)*den)),]
-    xy(300,ys[0]); shot('14_voice_open')
-    fy=T+int(74*den)
-    dumpy=int(b[3])
-    # the thin effects lane sits right under the tall one
-    say('starts',st())
-    import subprocess as sp
-    rec=sp.Popen(['adb','shell','screenrecord','--time-limit','7','/sdcard/p.mp4']); time.sleep(1)
-    tap('تشغيل',wait=2); shot('15_playing'); swipe(700,lane,500,lane,300); rec.wait(); adb('pull','/sdcard/p.mp4','shots/play.mp4')
-    if engine_playing(): tap('تشغيل')
-    tap('تحديد'); swipe(620,lane,900,lane,600); shot('16_range'); say('range starts',st()); tap('حذف وسحب',wait=1.5); shot('17_ripple'); say('ripple',clips(),st())
-    tap('المزيد',wait=1.5); shot('18_more'); tap('الميكسر',wait=1.5); shot('19_mixer'); tap('تم',wait=1)
-    # open effects lane by tapping it, pick the clip and move it with a long press
-    full=b[3]-b[1]; free=full/den-74-50-(28+7)-7; tall=min(232,max(124,free)); fxy=T+int((74+tall+7+14)*den); xy(300,fxy); shot('20_fx_open')
-    body=T+int((74+28+7+32+50)*den)
-    c0=st(); tap('البداية'); time.sleep(.6); xy(545,T+int(23*den)); 
-    sh('input','keyevent','0'); shot('21_fx_view')
-    sh('input','motionevent','DOWN','720',str(body)); time.sleep(.9); 
-    for k in range(720,900,20): sh('input','motionevent','MOVE',str(k),str(body))
-    shot('22_moving'); sh('input','motionevent','UP','900',str(body)); time.sleep(1); say('moved',c0,st()); shot('22a_moved')
-    L=lambda: [[(round(c['start']/SR,2),round(c['length']/SR,2)) for c in t['clips']] for t in proj()['tracks']]
-    l0=L(); e=int(540+(l0[1][0][0]+l0[1][0][1]-11.6)*1080/14); say('right edge',e); swipe(min(e+14,1060),body,min(e+14,1060)-110,body,500); say('trimmed',l0,L()); shot('22aa_trim'); tap('تم')
-    vy=T+int((74+14)*den); xy(300,vy); xy(300,T+int(23*den)); tap('تقسيم',wait=1); tap('تم'); xy(700,T+int(23*den)); tap('تقسيم',wait=1); tap('تم'); say('split',clips(),st()); xy(600,T+int(23*den))
-    vb=T+int((74+32+60)*den); sh('input','motionevent','DOWN','560',str(vb)); time.sleep(.9); sh('input','motionevent','MOVE','500',str(vb)); shot('22b_reorder'); sh('input','motionevent','MOVE','330',str(vb)); sh('input','motionevent','UP','330',str(vb)); time.sleep(1); say('reordered',st()); tap('تراجع')
-    if find('تم'): tap('تم')
-    tap('تسجيل',wait=4); shot('23_recording'); tap('تسجيل',wait=2); shot('24_after'); say('take',clips())
-    tap('تراجع'); tap('تصدير',wait=1.5); shot('25_export'); tap('إغلاق'); 
-    tap('رجوع',wait=2); shot('26_home_after'); sh('input','swipe','500','2000','500','700','300'); time.sleep(1); shot('27_home_scrolled')
-    tap('سجّل على إيقاع',wait=3) if find('سجّل على إيقاع') else None; shot('28_beats')
+    G='اسحب لتحت للإغلاق'
+    def grab():
+        b=find(G); return ((b[0]+b[2])//2,(b[1]+b[3])//2) if b else None
+    def tool(tab,n):
+        tap('أدوات',wait=1.5); tap(tab); tap(n,False,wait=2.5)
+    def res(n,want): say('PASS' if (grab() is None)==want else 'FAIL',n)
+    tap('أدوات',wait=1.5); x,y=grab(); swipe(x,y,x,y+700,400); res('tools sheet: pull handle closes',True)
+    tap('أدوات',wait=1.5); x,y=grab(); swipe(x,y,x,y+120,700); res('short pull returns',False); say('back in place',grab()==(x,y))
+    swipe(500,2100,500,1500,400); shot('s_scrolled'); swipe(500,1500,500,1900,500); res('scrolled list scrolls first',False)
+    swipe(500,1500,500,2200,300); time.sleep(.5)
+    if grab(): swipe(500,1500,500,2200,300)
+    res('list at top: pull closes',True)
+    tool('تحسين','كمبرسر'); x,y=grab(); sh('input','motionevent','DOWN',str(x),str(y))
+    for k in range(20,260,20): sh('input','motionevent','MOVE',str(x),str(y+k))
+    shot('s_dragging'); sh('input','motionevent','MOVE',str(x),str(y+420)); sh('input','motionevent','UP',str(x),str(y+420)); time.sleep(1); res('tool panel: pull closes',True)
+    tool('تحسين','كمبرسر'); x,y=grab(); swipe(x,y,x,y+160,60); res('quick throw closes',True)
+    tool('تحسين','كمبرسر'); sb=[b for t,c,b,k in nodes() if 'SeekBar' in k][0]; my=(sb[1]+sb[3])//2; swipe(300,my,800,my,500); res('slider still works',False); shot('s_slider'); tap('إغلاق'); res('X closes',True)
+    tap('مؤثرات',wait=1.5); x,y=grab(); swipe(x,y,x,y+700,400); res('effects sheet closes',True)
+    tap('المزيد',wait=1.5); x,y=grab(); swipe(x,y,x,y+700,400); res('more sheet closes',True); shot('s_end')
+    tap('تشغيل',wait=2); say('app alive after', find('تصدير') is not None)
 def engine_playing(): return False
 try: main()
 except SystemExit as e: say('STOP',e)

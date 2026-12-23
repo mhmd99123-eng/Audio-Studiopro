@@ -329,7 +329,7 @@ public final class Dialogs {
     /** Show content as a bottom sheet that slides up. tall = a fixed part of the screen height. */
     public static void showSheet(Activity a, Dialog d, String title, View content, boolean tall) {
         d.requestWindowFeature(Window.FEATURE_NO_TITLE);
-        LinearLayout card = new LinearLayout(a);
+        LinearLayout card = new SheetCard(a, () -> { if (d.isShowing()) d.dismiss(); });
         card.setOrientation(LinearLayout.VERTICAL);
         card.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
         int pad = Theme.dp(a, 16);
@@ -340,7 +340,8 @@ public final class Dialogs {
         bg.setCornerRadii(new float[]{rr, rr, rr, rr, 0, 0, 0, 0});
         card.setBackground(bg);
         View grab = new View(a);
-        grab.setBackground(Theme.rounded(Theme.STROKE, Theme.dpf(a, 3)));
+        grab.setBackground(Theme.rounded(Theme.TEXT3, Theme.dpf(a, 3)));
+        grab.setContentDescription("اسحب لتحت للإغلاق");
         LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(Theme.dp(a, 40), Theme.dp(a, 5));
         glp.gravity = Gravity.CENTER_HORIZONTAL;
         glp.bottomMargin = Theme.dp(a, 12);
