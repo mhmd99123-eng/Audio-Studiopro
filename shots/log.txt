@@ -1,0 +1,32 @@
+b'Performing Streamed Install\nSuccess\n'
+files/projects:
+total 8
+drwxrwxrwx 3 u0_a192 u0_a192 4096 2026-12-23 06:48 demo
+
+files/projects/demo:
+total 16
+-rw-rw-rw- 1 u0_a192 u0_a192  327 2026-12-23 06:48 project.json
+drwxrwxrwx 2 u0_a192 u0_a192 4096 2026-12-23 06:48 sources
+
+files/projects/demo/sources:
+total 6900
+-rw-rw-rw- 1 u0_a192 u0_a192 7057640 2026-12-23 06:48 v.f32
+
+shot 00_home
+shot 01_editor
+PASS tools sheet: pull handle closes
+PASS short pull returns
+back in place True
+shot s_scrolled
+PASS scrolled list scrolls first
+PASS list at top: pull closes
+shot s_dragging
+PASS tool panel: pull closes
+PASS quick throw closes
+PASS slider still works
+shot s_slider
+PASS X closes
+PASS effects sheet closes
+PASS more sheet closes
+shot s_end
+app alive after True

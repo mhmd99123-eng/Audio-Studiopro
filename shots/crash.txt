@@ -1,0 +1,147 @@
+audiostudio/com.mohammed.audiostudio.EditorActivity}: Setting back callback OnBackInvokedCallbackInfo{mCallback=android.window.IOnBackInvokedCallback$Stub$Proxy@7967f5b, mPriority=0, mIsAnimationCallback=false}
+12-23 06:49:19.608   521  2660 I ImeTracker: com.mohammed.audiostudio:bb4f6ccf: onRequestHide at ORIGIN_SERVER_HIDE_INPUT reason HIDE_UNSPECIFIED_WINDOW
+12-23 06:49:19.608   521  2660 I ImeTracker: com.mohammed.audiostudio:bb4f6ccf: onCancelled at PHASE_SERVER_SHOULD_HIDE
+12-23 06:49:19.609  1530  1530 I GoogleInputMethodService: GoogleInputMethodService.onStartInput():1877 onStartInput(EditorInfo{inputType=0x0(NULL) imeOptions=0x0 privateImeOptions=null actionName=UNSPECIFIED actionLabel=null actionId=0 initialSelStart=-1 initialSelEnd=-1 initialCapsMode=0x0 hintText=null label=null packageName=com.mohammed.audiostudio fieldId=0 fieldName=null extras=null}, false)
+12-23 06:49:20.885  6318  6318 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-23 06:49:20.889  6318  6318 I AndroidRuntime: Using default boot image
+12-23 06:49:20.889  6318  6318 I AndroidRuntime: Leaving lock profiling enabled
+12-23 06:49:20.971  6318  6318 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-23 06:49:22.069  6318  6318 D AndroidRuntime: Shutting down VM
+12-23 06:49:23.998  6346  6346 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-23 06:49:24.001  6346  6346 I AndroidRuntime: Using default boot image
+12-23 06:49:24.001  6346  6346 I AndroidRuntime: Leaving lock profiling enabled
+12-23 06:49:24.081  6346  6346 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-23 06:49:24.535   521   572 I AppsFilter: interaction: PackageSetting{37c9bf5 com.mohammed.audiostudio/10192} -> PackageSetting{26dec92 com.google.android.contacts/10153} BLOCKED
+12-23 06:49:25.110  6346  6346 D AndroidRuntime: Shutting down VM
+12-23 06:49:25.976   521  2660 D CoreBackPreview: Window{1170799 u0 com.mohammed.audiostudio/com.mohammed.audiostudio.EditorActivity}: Setting back callback null
+12-23 06:49:25.995   521  2660 W InputManager-JNI: Input channel object '1170799 com.mohammed.audiostudio/com.mohammed.audiostudio.EditorActivity (client)' was disposed without first being removed with the input manager!
+12-23 06:49:26.049   521  2099 D CoreBackPreview: Window{9021119 u0 com.mohammed.audiostudio/com.mohammed.audiostudio.EditorActivity}: Setting back callback OnBackInvokedCallbackInfo{mCallback=android.window.IOnBackInvokedCallback$Stub$Proxy@56d3cdb, mPriority=0, mIsAnimationCallback=false}
+12-23 06:49:26.102   521  2660 I ImeTracker: com.mohammed.audiostudio:a6e85a19: onRequestHide at ORIGIN_SERVER_HIDE_INPUT reason HIDE_UNSPECIFIED_WINDOW
+12-23 06:49:26.102   521  2660 I ImeTracker: com.mohammed.audiostudio:a6e85a19: onCancelled at PHASE_SERVER_SHOULD_HIDE
+12-23 06:49:26.108  1530  1530 I GoogleInputMethodService: GoogleInputMethodService.onStartInput():1877 onStartInput(EditorInfo{inputType=0x0(NULL) imeOptions=0x0 privateImeOptions=null actionName=UNSPECIFIED actionLabel=null actionId=0 initialSelStart=-1 initialSelEnd=-1 initialCapsMode=0x0 hintText=null label=null packageName=com.mohammed.audiostudio fieldId=0 fieldName=null extras=null}, false)
+12-23 06:49:28.532  6381  6381 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-23 06:49:28.535  6381  6381 I AndroidRuntime: Using default boot image
+12-23 06:49:28.535  6381  6381 I AndroidRuntime: Leaving lock profiling enabled
+12-23 06:49:28.617  6381  6381 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-23 06:49:29.646  6381  6381 D AndroidRuntime: Shutting down VM
+12-23 06:49:30.632   521  2243 D CoreBackPreview: Window{9021119 u0 com.mohammed.audiostudio/com.mohammed.audiostudio.EditorActivity}: Setting back callback null
+12-23 06:49:30.638   521  2243 W InputManager-JNI: Input channel object '9021119 com.mohammed.audiostudio/com.mohammed.audiostudio.EditorActivity (client)' was disposed without first being removed with the input manager!
+12-23 06:49:30.674   521  2554 I ImeTracker: com.mohammed.audiostudio:b49ff9d1: onRequestHide at ORIGIN_SERVER_HIDE_INPUT reason HIDE_UNSPECIFIED_WINDOW
+12-23 06:49:30.674   521  2554 I ImeTracker: com.mohammed.audiostudio:b49ff9d1: onCancelled at PHASE_SERVER_SHOULD_HIDE
+12-23 06:49:30.679  1530  1530 I GoogleInputMethodService: GoogleInputMethodService.onStartInput():1877 onStartInput(EditorInfo{inputType=0x0(NULL) imeOptions=0x0 privateImeOptions=null actionName=UNSPECIFIED actionLabel=null actionId=0 initialSelStart=-1 initialSelEnd=-1 initialCapsMode=0x0 hintText=null label=null packageName=com.mohammed.audiostudio fieldId=0 fieldName=null extras=null}, false)
+12-23 06:49:31.895  6406  6406 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-23 06:49:31.899  6406  6406 I AndroidRuntime: Using default boot image
+12-23 06:49:31.899  6406  6406 I AndroidRuntime: Leaving lock profiling enabled
+12-23 06:49:31.979  6406  6406 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-23 06:49:33.041  6406  6406 D AndroidRuntime: Shutting down VM
+12-23 06:49:33.962  6424  6424 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-23 06:49:33.966  6424  6424 I AndroidRuntime: Using default boot image
+12-23 06:49:33.966  6424  6424 I AndroidRuntime: Leaving lock profiling enabled
+12-23 06:49:34.046  6424  6424 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-23 06:49:35.104  6424  6424 D AndroidRuntime: Shutting down VM
+12-23 06:49:36.026   521  1869 D CoreBackPreview: Window{c99e56e u0 com.mohammed.audiostudio/com.mohammed.audiostudio.EditorActivity}: Setting back callback OnBackInvokedCallbackInfo{mCallback=android.window.IOnBackInvokedCallback$Stub$Proxy@54fa688, mPriority=0, mIsAnimationCallback=false}
+12-23 06:49:36.251   521  2662 I ImeTracker: com.mohammed.audiostudio:6ec2b575: onRequestHide at ORIGIN_SERVER_HIDE_INPUT reason HIDE_UNSPECIFIED_WINDOW
+12-23 06:49:36.251   521  2662 I ImeTracker: com.mohammed.audiostudio:6ec2b575: onCancelled at PHASE_SERVER_SHOULD_HIDE
+12-23 06:49:36.257  1530  1530 I GoogleInputMethodService: GoogleInputMethodService.onStartInput():1877 onStartInput(EditorInfo{inputType=0x0(NULL) imeOptions=0x0 privateImeOptions=null actionName=UNSPECIFIED actionLabel=null actionId=0 initialSelStart=-1 initialSelEnd=-1 initialCapsMode=0x0 hintText=null label=null packageName=com.mohammed.audiostudio fieldId=0 fieldName=null extras=null}, false)
+12-23 06:49:37.546  6453  6453 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-23 06:49:37.550  6453  6453 I AndroidRuntime: Using default boot image
+12-23 06:49:37.550  6453  6453 I AndroidRuntime: Leaving lock profiling enabled
+12-23 06:49:37.631  6453  6453 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-23 06:49:38.735  6453  6453 D AndroidRuntime: Shutting down VM
+12-23 06:49:40.661  6477  6477 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-23 06:49:40.664  6477  6477 I AndroidRuntime: Using default boot image
+12-23 06:49:40.664  6477  6477 I AndroidRuntime: Leaving lock profiling enabled
+12-23 06:49:40.745  6477  6477 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-23 06:49:41.796  6477  6477 D AndroidRuntime: Shutting down VM
+12-23 06:49:42.659   521  2662 D CoreBackPreview: Window{c99e56e u0 com.mohammed.audiostudio/com.mohammed.audiostudio.EditorActivity}: Setting back callback null
+12-23 06:49:42.679   521  1869 W InputManager-JNI: Input channel object 'c99e56e com.mohammed.audiostudio/com.mohammed.audiostudio.EditorActivity (client)' was disposed without first being removed with the input manager!
+12-23 06:49:42.764   521  1869 D CoreBackPreview: Window{576418d u0 com.mohammed.audiostudio/com.mohammed.audiostudio.EditorActivity}: Setting back callback OnBackInvokedCallbackInfo{mCallback=android.window.IOnBackInvokedCallback$Stub$Proxy@e97c9af, mPriority=0, mIsAnimationCallback=false}
+12-23 06:49:42.799   521  2662 I ImeTracker: com.mohammed.audiostudio:155d552a: onRequestHide at ORIGIN_SERVER_HIDE_INPUT reason HIDE_UNSPECIFIED_WINDOW
+12-23 06:49:42.799   521  2662 I ImeTracker: com.mohammed.audiostudio:155d552a: onCancelled at PHASE_SERVER_SHOULD_HIDE
+12-23 06:49:42.810  1530  1530 I GoogleInputMethodService: GoogleInputMethodService.onStartInput():1877 onStartInput(EditorInfo{inputType=0x0(NULL) imeOptions=0x0 privateImeOptions=null actionName=UNSPECIFIED actionLabel=null actionId=0 initialSelStart=-1 initialSelEnd=-1 initialCapsMode=0x0 hintText=null label=null packageName=com.mohammed.audiostudio fieldId=0 fieldName=null extras=null}, false)
+12-23 06:49:42.871   521  2662 I ImeTracker: com.mohammed.audiostudio:bff86aeb: onRequestHide at ORIGIN_SERVER_HIDE_INPUT reason HIDE_UNSPECIFIED_WINDOW
+12-23 06:49:42.875   521  2662 I ImeTracker: com.mohammed.audiostudio:bff86aeb: onCancelled at PHASE_SERVER_SHOULD_HIDE
+12-23 06:49:42.876  1530  1530 I GoogleInputMethodService: GoogleInputMethodService.onStartInput():1877 onStartInput(EditorInfo{inputType=0x0(NULL) imeOptions=0x0 privateImeOptions=null actionName=UNSPECIFIED actionLabel=null actionId=0 initialSelStart=-1 initialSelEnd=-1 initialCapsMode=0x0 hintText=null label=null packageName=com.mohammed.audiostudio fieldId=0 fieldName=null extras=null}, false)
+12-23 06:49:45.218  6503  6503 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-23 06:49:45.222  6503  6503 I AndroidRuntime: Using default boot image
+12-23 06:49:45.222  6503  6503 I AndroidRuntime: Leaving lock profiling enabled
+12-23 06:49:45.302  6503  6503 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-23 06:49:46.332  6503  6503 D AndroidRuntime: Shutting down VM
+12-23 06:49:48.986  6528  6528 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-23 06:49:48.990  6528  6528 I AndroidRuntime: Using default boot image
+12-23 06:49:48.990  6528  6528 I AndroidRuntime: Leaving lock profiling enabled
+12-23 06:49:49.068  6528  6528 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-23 06:49:50.108  6528  6528 D AndroidRuntime: Shutting down VM
+12-23 06:49:51.285  6551  6551 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-23 06:49:51.289  6551  6551 I AndroidRuntime: Using default boot image
+12-23 06:49:51.289  6551  6551 I AndroidRuntime: Leaving lock profiling enabled
+12-23 06:49:51.372  6551  6551 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-23 06:49:52.433  6551  6551 D AndroidRuntime: Shutting down VM
+12-23 06:49:53.326   521  2233 D CoreBackPreview: Window{576418d u0 com.mohammed.audiostudio/com.mohammed.audiostudio.EditorActivity}: Setting back callback null
+12-23 06:49:53.330   521  1869 W InputManager-JNI: Input channel object '576418d com.mohammed.audiostudio/com.mohammed.audiostudio.EditorActivity (client)' was disposed without first being removed with the input manager!
+12-23 06:49:53.359   521  1869 I ImeTracker: com.mohammed.audiostudio:9587578d: onRequestHide at ORIGIN_SERVER_HIDE_INPUT reason HIDE_UNSPECIFIED_WINDOW
+12-23 06:49:53.359   521  1869 I ImeTracker: com.mohammed.audiostudio:9587578d: onCancelled at PHASE_SERVER_SHOULD_HIDE
+12-23 06:49:53.362  1530  1530 I GoogleInputMethodService: GoogleInputMethodService.onStartInput():1877 onStartInput(EditorInfo{inputType=0x0(NULL) imeOptions=0x0 privateImeOptions=null actionName=UNSPECIFIED actionLabel=null actionId=0 initialSelStart=-1 initialSelEnd=-1 initialCapsMode=0x0 hintText=null label=null packageName=com.mohammed.audiostudio fieldId=0 fieldName=null extras=null}, false)
+12-23 06:49:54.374  6576  6576 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-23 06:49:54.377  6576  6576 I AndroidRuntime: Using default boot image
+12-23 06:49:54.377  6576  6576 I AndroidRuntime: Leaving lock profiling enabled
+12-23 06:49:54.456  6576  6576 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-23 06:49:55.511  6576  6576 D AndroidRuntime: Shutting down VM
+12-23 06:49:56.412  6597  6597 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-23 06:49:56.416  6597  6597 I AndroidRuntime: Using default boot image
+12-23 06:49:56.416  6597  6597 I AndroidRuntime: Leaving lock profiling enabled
+12-23 06:49:56.494  6597  6597 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-23 06:49:57.553  6597  6597 D AndroidRuntime: Shutting down VM
+12-23 06:49:58.502   521   817 D CoreBackPreview: Window{4fad6f5 u0 com.mohammed.audiostudio/com.mohammed.audiostudio.EditorActivity}: Setting back callback OnBackInvokedCallbackInfo{mCallback=android.window.IOnBackInvokedCallback$Stub$Proxy@2b373d7, mPriority=0, mIsAnimationCallback=false}
+12-23 06:49:58.700   521  2233 I ImeTracker: com.mohammed.audiostudio:34dba183: onRequestHide at ORIGIN_SERVER_HIDE_INPUT reason HIDE_UNSPECIFIED_WINDOW
+12-23 06:49:58.700   521  2233 I ImeTracker: com.mohammed.audiostudio:34dba183: onCancelled at PHASE_SERVER_SHOULD_HIDE
+12-23 06:49:58.705  1530  1530 I GoogleInputMethodService: GoogleInputMethodService.onStartInput():1877 onStartInput(EditorInfo{inputType=0x0(NULL) imeOptions=0x0 privateImeOptions=null actionName=UNSPECIFIED actionLabel=null actionId=0 initialSelStart=-1 initialSelEnd=-1 initialCapsMode=0x0 hintText=null label=null packageName=com.mohammed.audiostudio fieldId=0 fieldName=null extras=null}, false)
+12-23 06:50:00.003  6623  6623 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-23 06:50:00.008  6623  6623 I AndroidRuntime: Using default boot image
+12-23 06:50:00.008  6623  6623 I AndroidRuntime: Leaving lock profiling enabled
+12-23 06:50:00.117  6623  6623 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-23 06:50:01.227  6623  6623 D AndroidRuntime: Shutting down VM
+12-23 06:50:02.599   521  2543 D CoreBackPreview: Window{4fad6f5 u0 com.mohammed.audiostudio/com.mohammed.audiostudio.EditorActivity}: Setting back callback null
+12-23 06:50:02.639   521   817 W InputManager-JNI: Input channel object '4fad6f5 com.mohammed.audiostudio/com.mohammed.audiostudio.EditorActivity (client)' was disposed without first being removed with the input manager!
+12-23 06:50:02.740   521   900 I ImeTracker: com.mohammed.audiostudio:30797465: onRequestHide at ORIGIN_SERVER_HIDE_INPUT reason HIDE_UNSPECIFIED_WINDOW
+12-23 06:50:02.740   521   900 I ImeTracker: com.mohammed.audiostudio:30797465: onCancelled at PHASE_SERVER_SHOULD_HIDE
+12-23 06:50:02.770  1530  1530 I GoogleInputMethodService: GoogleInputMethodService.onStartInput():1877 onStartInput(EditorInfo{inputType=0x0(NULL) imeOptions=0x0 privateImeOptions=null actionName=UNSPECIFIED actionLabel=null actionId=0 initialSelStart=-1 initialSelEnd=-1 initialCapsMode=0x0 hintText=null label=null packageName=com.mohammed.audiostudio fieldId=0 fieldName=null extras=null}, false)
+12-23 06:50:03.875  6647  6647 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-23 06:50:03.879  6647  6647 I AndroidRuntime: Using default boot image
+12-23 06:50:03.879  6647  6647 I AndroidRuntime: Leaving lock profiling enabled
+12-23 06:50:03.959  6647  6647 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-23 06:50:04.999  6647  6647 D AndroidRuntime: Shutting down VM
+12-23 06:50:05.928  6666  6666 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-23 06:50:05.931  6666  6666 I AndroidRuntime: Using default boot image
+12-23 06:50:05.931  6666  6666 I AndroidRuntime: Leaving lock profiling enabled
+12-23 06:50:06.012  6666  6666 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-23 06:50:07.070  6666  6666 D AndroidRuntime: Shutting down VM
+12-23 06:50:07.999   521  2148 D CoreBackPreview: Window{21b5980 u0 com.mohammed.audiostudio/com.mohammed.audiostudio.EditorActivity}: Setting back callback OnBackInvokedCallbackInfo{mCallback=android.window.IOnBackInvokedCallback$Stub$Proxy@423aa0a, mPriority=0, mIsAnimationCallback=false}
+12-23 06:50:08.070   521  2554 I ImeTracker: com.mohammed.audiostudio:2a843016: onRequestHide at ORIGIN_SERVER_HIDE_INPUT reason HIDE_UNSPECIFIED_WINDOW
+12-23 06:50:08.070   521  2554 I ImeTracker: com.mohammed.audiostudio:2a843016: onCancelled at PHASE_SERVER_SHOULD_HIDE
+12-23 06:50:08.099  1530  1530 I GoogleInputMethodService: GoogleInputMethodService.onStartInput():1877 onStartInput(EditorInfo{inputType=0x0(NULL) imeOptions=0x0 privateImeOptions=null actionName=UNSPECIFIED actionLabel=null actionId=0 initialSelStart=-1 initialSelEnd=-1 initialCapsMode=0x0 hintText=null label=null packageName=com.mohammed.audiostudio fieldId=0 fieldName=null extras=null}, false)
+12-23 06:50:09.496  6694  6694 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-23 06:50:09.500  6694  6694 I AndroidRuntime: Using default boot image
+12-23 06:50:09.500  6694  6694 I AndroidRuntime: Leaving lock profiling enabled
+12-23 06:50:09.580  6694  6694 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-23 06:50:10.703  6694  6694 D AndroidRuntime: Shutting down VM
+12-23 06:50:12.069   521  2231 D CoreBackPreview: Window{21b5980 u0 com.mohammed.audiostudio/com.mohammed.audiostudio.EditorActivity}: Setting back callback null
+12-23 06:50:12.071   521  2554 W InputManager-JNI: Input channel object '21b5980 com.mohammed.audiostudio/com.mohammed.audiostudio.EditorActivity (client)' was disposed without first being removed with the input manager!
+12-23 06:50:12.134   521  2554 I ImeTracker: com.mohammed.audiostudio:e95e69b1: onRequestHide at ORIGIN_SERVER_HIDE_INPUT reason HIDE_UNSPECIFIED_WINDOW
+12-23 06:50:12.134   521  2554 I ImeTracker: com.mohammed.audiostudio:e95e69b1: onCancelled at PHASE_SERVER_SHOULD_HIDE
+12-23 06:50:12.135  1530  1530 I GoogleInputMethodService: GoogleInputMethodService.onStartInput():1877 onStartInput(EditorInfo{inputType=0x0(NULL) imeOptions=0x0 privateImeOptions=null actionName=UNSPECIFIED actionLabel=null actionId=0 initialSelStart=-1 initialSelEnd=-1 initialCapsMode=0x0 hintText=null label=null packageName=com.mohammed.audiostudio fieldId=0 fieldName=null extras=null}, false)
+12-23 06:50:13.283  6749  6749 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-23 06:50:13.287  6749  6749 I AndroidRuntime: Using default boot image
+12-23 06:50:13.287  6749  6749 I AndroidRuntime: Leaving lock profiling enabled
+12-23 06:50:13.368  6749  6749 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-23 06:50:14.396  6749  6749 D AndroidRuntime: Shutting down VM
+12-23 06:50:15.522  6770  6770 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-23 06:50:15.526  6770  6770 I AndroidRuntime: Using default boot image
+12-23 06:50:15.526  6770  6770 I AndroidRuntime: Leaving lock profiling enabled
+12-23 06:50:15.608  6770  6770 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-23 06:50:16.644  6770  6770 D AndroidRuntime: Shutting down VM
+12-23 06:50:19.733  6796  6796 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-23 06:50:19.739  6796  6796 I AndroidRuntime: Using default boot image
+12-23 06:50:19.739  6796  6796 I AndroidRuntime: Leaving lock profiling enabled
+12-23 06:50:20.078  6796  6796 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-23 06:50:30.355  6796  6796 D AndroidRuntime: Shutting down VM
