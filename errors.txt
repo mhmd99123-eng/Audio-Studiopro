@@ -1,0 +1,18 @@
+> Task :app:compileDebugUnitTestJavaWithJavac FAILED
+/home/runner/work/Audio-Studiopro/Audio-Studiopro/app/src/test/java/com/mohammed/audiostudio/model/EditsTest.java:239: error: unreported exception JSONException; must be caught or declared to be thrown
+        Clip back = Clip.fromJson(r.toJson());
+                                          ^
+1 error
+gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/__run-1798152516081.json
+--
+* What went wrong:
+Execution failed for task ':app:compileDebugUnitTestJavaWithJavac'.
+> Compilation failed; see the compiler output below.
+  /home/runner/work/Audio-Studiopro/Audio-Studiopro/app/src/test/java/com/mohammed/audiostudio/model/EditsTest.java:239: error: unreported exception JSONException; must be caught or declared to be thrown
+          Clip back = Clip.fromJson(r.toJson());
+                                            ^
+  1 error
+
+--
+BUILD FAILED in 21s
+36 actionable tasks: 36 executed
