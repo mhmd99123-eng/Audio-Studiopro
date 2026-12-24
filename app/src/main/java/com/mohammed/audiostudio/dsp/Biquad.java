@@ -37,12 +37,6 @@ public final class Biquad {
         return new double[]{(1 + c) / 2 / a0, -(1 + c) / a0, (1 + c) / 2 / a0, -2 * c / a0, (1 - alpha) / a0};
     }
 
-    public static double[] lowpassK(int sr, double fc, double q) {
-        double w0 = 2 * Math.PI * fc / sr, alpha = Math.sin(w0) / (2 * q), c = Math.cos(w0);
-        double a0 = 1 + alpha;
-        return new double[]{(1 - c) / 2 / a0, (1 - c) / a0, (1 - c) / 2 / a0, -2 * c / a0, (1 - alpha) / a0};
-    }
-
     /**
      * Notch: cuts fc by depthDb with a -3 dB width of fc/q. Built as 1 − (1−g)·bandpass, so
      * outside the narrow band the sound passes completely untouched.

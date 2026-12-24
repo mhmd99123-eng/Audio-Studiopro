@@ -139,30 +139,6 @@ public final class BeatStore {
         return b;
     }
 
-    /**
-     * Save a rhythm made in code as a beat. The same rhythm with the same settings is reused,
-     * so pressing again does not fill the library with copies.
-     */
-    public Beat addGenerated(String name, float[] samples, float bpm) throws Exception {
-        File[] made = dir.listFiles((d, n) -> n.startsWith("gen_") && n.endsWith(".json"));
-        if (made != null) for (File f : made) {
-            Beat b = readMeta(f);
-            if (b != null && name.equals(b.name) && sources.length(b.id) > 0) {
-                b.length = sources.length(b.id);
-                return b;
-            }
-        }
-        Beat b = new Beat();
-        b.id = "gen_" + Ids.next();
-        b.name = name;
-        b.added = System.currentTimeMillis();
-        b.bpm = bpm;
-        try (SourceWriter w = sources.newWriter(b.id)) { w.write(samples, 0, samples.length); }
-        b.length = sources.length(b.id);
-        save(b);
-        return b;
-    }
-
     /** Drop download leftovers like "[7E2cnlUEvHc]" or "_7E2cnlUEvHc" and underscores. */
     static String cleanName(String n) {
         if (n == null) return "إيقاع";
