@@ -284,6 +284,32 @@ public class DspTest {
         return Dsp.gainToDb(Dsp.rms(java.util.Arrays.copyOfRange(x, from, from + len)));
     }
 
+    @Test public void arabicRhythmsAreWellFormedAndLoop() {
+        for (ArabicRhythms.Rhythm r : ArabicRhythms.ALL) {
+            for (String p : r.patterns) assertEquals(r.id, r.counts * 4, p.length());
+            float[] y = ArabicRhythms.render(r, r.bpm, true, r.claps, SR);
+            assertEquals(r.id, ArabicRhythms.loopLength(r, r.bpm, SR), y.length);
+            double expect = ArabicRhythms.cycles(r, r.bpm) * r.counts * 60.0 / r.bpm * SR;
+            assertEquals(r.id, expect, y.length, 2);
+            assertTrue(r.id, y.length >= 7.5 * SR);
+            assertTrue(r.id, Dsp.peak(y) <= 0.801f && Dsp.rms(y) > 0.02);
+        }
+    }
+
+    @Test public void maqsumDumsLandOnTheirBeats() {
+        ArabicRhythms.Rhythm r = ArabicRhythms.byId("maqsum");
+        float bpm = 100;
+        float[] y = ArabicRhythms.render(r, bpm, false, false, SR);
+        float[] low = Biquad.run(Biquad.run(y, Biquad.lowpassK(SR, 150, 0.7)), Biquad.lowpassK(SR, 150, 0.7));
+        int step = Math.round(60f / bpm / 4 * SR);
+        // D-T---T-D---T---: dums on steps 0 and 8; nothing starts on step 4 (a rest).
+        double d0 = db(low, 0 + step / 8, step / 2), d8 = db(low, 8 * step + step / 8, step / 2);
+        double t2 = db(Biquad.run(y, Biquad.highpass(SR, 1500, 0.7)), 2 * step, step / 3);
+        double rest = db(Biquad.run(y, Biquad.highpass(SR, 1500, 0.7)), 4 * step + step / 4, step / 3);
+        assertTrue("d0 " + d0 + " d8 " + d8, d0 > -30 && d8 > -30);
+        assertTrue("tek " + t2 + " rest " + rest, t2 > rest + 6);
+    }
+
     private static double sq(double v) { return v * v; }
 
     private static double amp(float[] x, double hz, int from, int len) {

@@ -186,4 +186,64 @@ public class EditsTest {
         assertTrue(q.tracks.get(1).sfx);
         assertTrue(!q.tracks.get(0).sfx);
     }
+
+    @Test public void partTakesOnePerFullPass() {
+        long from = 48000, to = 96000, len = to - from, lat = 7200;
+        java.util.List<Clip> t = Edits.partTakes("rec", from, to, 3 * len + lat + 100, true, lat);
+        assertEquals(3, t.size());
+        for (int i = 0; i < 3; i++) {
+            assertEquals(from, t.get(i).start);
+            assertEquals(len, t.get(i).length);
+            assertEquals(i * len + lat, t.get(i).srcStart);
+            assertEquals(i + 1, t.get(i).takeNo);
+        }
+    }
+
+    @Test public void partTakesSingleAndStoppedEarly() {
+        java.util.List<Clip> one = Edits.partTakes("rec", 1000, 49000, 48000 + 9000, false, 4800);
+        assertEquals(1, one.size());
+        assertEquals(4800, one.get(0).srcStart);
+        assertEquals(48000, one.get(0).length);
+        assertEquals(0, one.get(0).takeNo);
+        java.util.List<Clip> part = Edits.partTakes("rec", 1000, 49000, 4800 + 20000, true, 4800);
+        assertEquals(1, part.size());
+        assertEquals(20000, part.get(0).length);
+    }
+
+    @Test public void takesStayAlignedAfterSplitAndSurviveSaving() {
+        long from = 10000, to = 58000, lat = 0;
+        java.util.List<Clip> t = Edits.partTakes("rec", from, to, 3 * 48000, true, lat);
+        Clip c = t.get(2);
+        c.alts = new java.util.ArrayList<>();
+        for (int i = 0; i < 2; i++) {
+            Clip.Alt a = new Clip.Alt();
+            a.src = t.get(i).src; a.base = c.src; a.delta = t.get(i).srcStart - c.srcStart; a.no = t.get(i).takeNo;
+            c.alts.add(a);
+        }
+        Track tr = new Track();
+        tr.clips.add(c);
+        java.util.List<Clip> right = Edits.splitAt(tr, 30000);
+        Clip r = right.get(0);
+        assertEquals(2, r.validAlts().size());
+        Clip.Alt first = r.validAlts().get(0);
+        assertEquals(1, first.no);
+        r.useAlt(first);
+        assertEquals(t.get(0).srcStart + (30000 - from), r.srcStart);
+        assertEquals(1, r.takeNo);
+        assertEquals(2, r.validAlts().size());
+        // Back to take 3: exactly where it was.
+        Clip.Alt three = null;
+        for (Clip.Alt a : r.validAlts()) if (a.no == 3) three = a;
+        r.useAlt(three);
+        assertEquals(t.get(2).srcStart + (30000 - from), r.srcStart);
+        Clip back = Clip.fromJson(r.toJson());
+        assertEquals(2, back.validAlts().size());
+        assertEquals(3, back.takeNo);
+        Clip copy = r.copy();
+        copy.alts.get(0).delta = 999;
+        assertTrue(r.alts.get(0).delta != 999);
+        // New audio rendered by an effect: the old takes do not belong to it any more.
+        r.src = "processed";
+        assertTrue(r.validAlts().isEmpty());
+    }
 }

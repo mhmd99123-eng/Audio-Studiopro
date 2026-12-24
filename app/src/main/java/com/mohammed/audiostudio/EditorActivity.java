@@ -95,7 +95,10 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
     private IconButton micIcon;
     private LevelMeter meter;
     private IconButton playBtn, recBtn, undoBtn, redoBtn;
-    private IconButton selectBtn, pasteBtn, beatBtn, joinBtn, clipJoinBtn;
+    private IconButton selectBtn, pasteBtn, beatBtn, joinBtn, clipJoinBtn, takesBtn;
+    /** The next recording on a selected part goes round and round it (several takes). */
+    private boolean punchLoopNext;
+    private int shownPass = -1;
     /** The three bottom bars share one place of a fixed height, so the timeline never jumps. */
     private View mainBar, clipBar, rangeBar, shownBar;
     private View snack;
@@ -399,6 +402,7 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         View[] all = {tool(Icons.WAND, "أدوات", Theme.TEXT, this::toolsSheet),
                 tool(Icons.SFX, "مؤثرات", Theme.TEXT, this::sfxSheet),
                 selectBtn, splitBtn, pasteBtn, joinBtn, beatBtn,
+                tool(Icons.HEADPHONES, "السماعة", Theme.TEXT, this::headphonesPanel),
                 tool(Icons.MORE, "المزيد", Theme.TEXT, this::moreSheet)};
         for (View v : all) {
             v.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
@@ -429,8 +433,10 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
 
     private View buildClipBar() {
         clipJoinBtn = editTool(Icons.JOIN, "دمج", Theme.TEXT, this::joinPieces);
+        takesBtn = editTool(Icons.TAKES, "المحاولات", Theme.ACCENT2, this::takesPanel);
         return scrollBar(
                 tool(Icons.CHECK, "تم", Theme.ACCENT2, this::doneWithClip),
+                takesBtn,
                 editTool(Icons.SPLIT, "تقسيم", Theme.TEXT, this::split),
                 editTool(Icons.DELETE, "حذف", Theme.RED, this::delete),
                 clipJoinBtn,
@@ -447,6 +453,7 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         return scrollBar(
                 tool(Icons.CLOSE, "إلغاء", Theme.TEXT2, () -> { timeline.clearRange(); updateUi(); }),
                 tool(Icons.PLAY, "تشغيل", Theme.ACCENT2, this::playSelection),
+                editTool(Icons.RECORD, "سجّل هنا", Theme.RED, this::punchChoice),
                 editTool(Icons.RIPPLE, "حذف وسحب", Theme.RED, this::rippleDelete),
                 tool(Icons.WAND, "أدوات", Theme.TEXT, this::toolsSheet),
                 editTool(Icons.SPLIT, "قص", Theme.TEXT, this::cutSelection),
@@ -586,6 +593,7 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         joinBtn.setVisibility(beat && !pieces ? View.GONE : View.VISIBLE);
         joinBtn.setEnabled(idle && pieces);
         clipJoinBtn.setEnabled(idle && pieces);
+        takesBtn.setVisibility(clip != null && !clip.validAlts().isEmpty() ? View.VISIBLE : View.GONE);
         showBar(st == AudioEngine.State.RECORDING ? mainBar : range ? rangeBar : clip != null ? clipBar : mainBar);
         selectBtn.color(timeline.selectMode ? Theme.ACCENT2 : Theme.TEXT).background(timeline.selectMode ? Theme.alpha(Theme.ACCENT2, 0.16f) : 0);
         timeText.setTextColor(st == AudioEngine.State.RECORDING ? Theme.RED : Theme.TEXT);
@@ -596,6 +604,12 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         meter.setVisibility(rec ? View.VISIBLE : View.INVISIBLE);
         hint.setVisibility(about ? View.VISIBLE : View.INVISIBLE);
         micChip.setVisibility(about ? View.INVISIBLE : View.VISIBLE);
+        if (rec && engine.isPunching()) {
+            shownPass = -1;
+            showPunchHint();
+            hint.setVisibility(View.VISIBLE);
+            micChip.setVisibility(View.INVISIBLE);
+        }
         tenthText.setTextColor(rec ? Theme.RED : Theme.TEXT3);
         if (st != AudioEngine.State.RECORDING) meter.reset();
         if (range) {
@@ -625,6 +639,7 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
                 countdown.setVisibility(View.VISIBLE);
                 countdown.setText(String.valueOf((pre + SR - 1) / SR));
             } else if (countdown.getVisibility() == View.VISIBLE) countdown.setVisibility(View.GONE);
+            if (engine.isPunching()) showPunchHint();
             timeline.invalidate();
             if ((t / 500_000_000L) != lastChipTick) { lastChipTick = t / 500_000_000L; updateMicChip(); }
             Choreographer.getInstance().postFrameCallback(this);
@@ -923,6 +938,141 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         updateUi();
     }
 
+    /** Hear yourself only with wired headphones: on the speaker it would howl, Bluetooth comes too late. */
+    private boolean monitorAllowed(boolean tell) {
+        if (!prefs.monitor()) return false;
+        String hp = headphones();
+        if ("wired".equals(hp)) return true;
+        if (tell) Dialogs.toast(this, hp == null ? "وصّل سماعة سلكية عشان تسمع صوتك وأنت تسجّل"
+                : "سماع صوتك يشتغل مع السماعة السلكية بس، البلوتوث يتأخر ويلخبطك");
+        return false;
+    }
+
+    private void showPunchHint() {
+        int pass = engine.livePass();
+        if (pass == shownPass) return;
+        shownPass = pass;
+        hint.setText(pass > 0 ? "يدور على الجزء  •  المحاولة " + pass : "يسجّل على الجزء المحدد ويوقف لحاله");
+    }
+
+    /** What you hear in the headphones while recording. Changes work during the take too. */
+    private void headphonesPanel() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        String hp = headphones();
+        TextView status = Theme.text(this, hp == null ? "ما فيه سماعة موصّلة" : "wired".equals(hp) ? "موصّلة: سماعة سلكية ✓" : "موصّلة: سماعة بلوتوث",
+                14, hp == null ? Theme.TEXT3 : Theme.GREEN, true);
+        status.setPadding(0, 0, 0, Theme.dp(this, 8));
+        box.addView(status);
+        Switch mon = styledSwitch("اسمع صوتك بالسماعة وأنت تسجّل", prefs.monitor());
+        Dialogs.Slider monLvl = new Dialogs.Slider(this, "صوتك بالسماعة", -24, 6, 60, prefs.monitorDb(), EditorActivity::fmtDb);
+        Dialogs.Slider cue = new Dialogs.Slider(this, "الإيقاع والمسارات بالسماعة", -24, 6, 60, prefs.cueDb(), EditorActivity::fmtDb);
+        mon.setOnCheckedChangeListener((b, on) -> {
+            prefs.monitor(on);
+            if (engine.state() == AudioEngine.State.RECORDING) engine.setMonitorLive(on && monitorAllowed(true));
+            else if (on) monitorAllowed(true);
+        });
+        monLvl.onChange(() -> { prefs.monitorDb(monLvl.get()); engine.setMonitorGain(monLvl.get()); });
+        cue.onChange(() -> { prefs.cueDb(cue.get()); engine.setCueGain(cue.get()); });
+        box.addView(mon);
+        box.addView(monLvl.view);
+        box.addView(cue.view);
+        box.addView(Dialogs.note(this, "سماع صوتك يشتغل مع السماعة السلكية بس. فيه تأخير بسيط يختلف من جوال لجوال، ولو حسيته يلخبطك طفّه."));
+        box.addView(Dialogs.note(this, "هذي المستويات لأذنك بس: ما تغيّر التسجيل ولا التصدير، وتقدر تعدلها وأنت تسجّل."));
+        box.addView(Dialogs.note(this, "عشان صوتك يركب على الإيقاع: الإعدادات ← «معايرة تلقائية»."));
+        Dialogs.panel(this, "السماعة", box, "تم", null, null, null);
+    }
+
+    /** Record on the selected part: once, or round and round for several takes. */
+    private void punchChoice() {
+        List<Dialogs.Item> items = new ArrayList<>();
+        items.add(new Dialogs.Item(Icons.RECORD, Theme.RED, "سجّل الجزء مرة وحدة", "يشغّل اللي قبله ثانيتين، ويوقف لحاله في آخره", () -> {
+            punchLoopNext = false;
+            toggleRecord();
+        }));
+        items.add(new Dialogs.Item(Icons.TAKES, Theme.ACCENT2, "كرر الجزء وسجّل كذا محاولة", "يدور على الجزء لين توقف، وبعدها تختار أحسن محاولة", () -> {
+            punchLoopNext = true;
+            toggleRecord();
+        }));
+        Dialogs.sheet(this, "التسجيل على الجزء المحدد", items);
+    }
+
+    /** The takes of a part: listen to each in place and keep the best. */
+    private void takesPanel() {
+        Clip sel = timeline.selectedClip();
+        if (sel == null || sel.validAlts().isEmpty()) return;
+        final String clipId = sel.id;
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        final Dialog[] d = new Dialog[1];
+        final Runnable[] build = new Runnable[1];
+        build[0] = () -> {
+            box.removeAllViews();
+            Clip c = clipById(clipId);
+            if (c == null) { if (d[0] != null) d[0].dismiss(); return; }
+            box.addView(Dialogs.note(this, "اضغط على أي محاولة تسمعها مكانها. اللي عليها ✓ هي اللي بتبقى."));
+            List<Clip.Alt> alts = c.validAlts();
+            List<Object> all = new ArrayList<>();
+            all.add(c);
+            all.addAll(alts);
+            all.sort((x, y) -> Integer.compare(x instanceof Clip ? ((Clip) x).takeNo : ((Clip.Alt) x).no,
+                    y instanceof Clip ? ((Clip) y).takeNo : ((Clip.Alt) y).no));
+            for (Object o : all) {
+                boolean cur = o instanceof Clip;
+                int no = cur ? ((Clip) o).takeNo : ((Clip.Alt) o).no;
+                String label = (no > 0 ? "المحاولة " + no : "محاولة") + (cur ? "  ✓" : "");
+                TextView b = Dialogs.button(this, label, cur, () -> {
+                    Clip now = clipById(clipId);
+                    if (now == null) return;
+                    if (!cur) {
+                        history.save(project);
+                        Clip live = clipById(clipId);
+                        Clip.Alt pick = null;
+                        for (Clip.Alt a : live.validAlts()) if (a.no == ((Clip.Alt) o).no && a.src.equals(((Clip.Alt) o).src)) pick = a;
+                        if (pick != null) live.useAlt(pick);
+                        afterEdit(true);
+                        now = live;
+                    }
+                    playPart(now.start, now.end());
+                    build[0].run();
+                });
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                lp.topMargin = Theme.dp(this, 6);
+                box.addView(b, lp);
+            }
+            TextView drop = Dialogs.button(this, "احذف باقي المحاولات", false, () ->
+                    Dialogs.confirm(this, "حذف باقي المحاولات؟", "تبقى المحاولة اللي عليها ✓ بس. (تقدر ترجعها بالتراجع ↶)", "حذف", () -> {
+                        Clip live = clipById(clipId);
+                        if (live == null) return;
+                        history.save(project);
+                        live.alts = null;
+                        afterEdit(true);
+                        if (d[0] != null) d[0].dismiss();
+                    }));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.topMargin = Theme.dp(this, 16);
+            box.addView(drop, lp);
+        };
+        build[0].run();
+        d[0] = Dialogs.panel(this, "المحاولات", box, "تم", null, null, null);
+        d[0].setOnDismissListener(x -> { if (engine.state() == AudioEngine.State.PLAYING) engine.stop(); updateUi(); });
+    }
+
+    private Clip clipById(String id) {
+        for (Track t : project.tracks) for (Clip c : t.clips) if (c.id.equals(id)) return c;
+        return null;
+    }
+
+    /** Play a part with a second before it, and stop a moment after it. */
+    private void playPart(long from, long to) {
+        if (engine.isBusy()) engine.stop();
+        engine.seek(Math.max(0, from - SR));
+        playUntil = to + SR / 2;
+        engine.play();
+        startTicking();
+        updateUi();
+    }
+
     private void toggleRecord() {
         preview.stop();
         if (engine.state() == AudioEngine.State.RECORDING) {
@@ -1017,19 +1167,42 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
             target = project.tracks.get(0);
             timeline.selectedTrack = 0;
         }
+        // A part is selected: record only that part (punch in), maybe round and round.
+        long pA = -1, pB = -1;
+        boolean loopPart = punchLoopNext;
+        punchLoopNext = false;
+        if (timeline.hasRange() && !target.loop && !target.sfx && !target.click && timeline.selB - timeline.selA >= SR / 2) {
+            pA = timeline.selA;
+            pB = timeline.selB;
+        } else loopPart = false;
         timeline.selectedClipId = null;
-        timeline.clearRange();
+        if (pA < 0) timeline.clearRange();
         long at = engine.position();
         boolean withOthers = (project.beatMode || prefs.playOthers()) && !recordWithoutBeat;
         boolean othersHaveAudio = false;
         for (Track o : project.tracks) if (o != target && !o.clips.isEmpty() && project.audible(o)) othersHaveAudio = true;
         withOthers = withOthers && othersHaveAudio;
         int preroll = prefs.countdown(project.beatMode) * SR;
-        if (withOthers && !prefs.latencyMeasured() && !latencyHinted) {
+        if (pA >= 0) preroll = Math.max(preroll, 2 * SR);   // hear what comes before the part
+        if ((withOthers || pA >= 0) && !prefs.latencyMeasured() && !latencyHinted) {
             latencyHinted = true;
             Dialogs.toast(this, "نصيحة: سوّ «معايرة التزامن» من الإعدادات عشان صوتك يركب على الإيقاع بالضبط");
         }
-        boolean ok = engine.record(target, at, prefs.audioSource(), findInputDevice(), withOthers, preroll);
+        AudioEngine.RecordOptions opt = new AudioEngine.RecordOptions();
+        opt.playOthers = withOthers;
+        opt.preroll = preroll;
+        opt.monitor = monitorAllowed(true);
+        if (pA >= 0) {
+            opt.punchFrom = pA;
+            opt.punchTo = pB;
+            opt.loop = loopPart;
+            // Keep recording a moment after the part, so the delay of the phone is covered.
+            opt.tail = (int) Math.round(prefs.latencyMs() * SR / 1000.0) + SR / 4;
+        }
+        engine.setMonitorGain(prefs.monitorDb());
+        engine.setCueGain(prefs.cueDb());
+        boolean ok = engine.record(target, at, prefs.audioSource(), findInputDevice(), opt);
+        if (ok && pA >= 0 && loopPart) Dialogs.toast(this, "يدور على الجزء: سجّل كذا مرة، واضغط إيقاف لما تخلص");
         if (ok) {
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
             RecordService.start(this);
@@ -1070,8 +1243,14 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
     private void afterTake() {
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         RecordService.stop(this);
+        if (session.lastPunchTakes > 0) {
+            timeline.clearRange();
+            if (session.lastPunchClipId != null) timeline.selectedClipId = session.lastPunchClipId;
+        }
         updateUi();
-        if (session.lastCommitRemovedAfter) snack("سجّلت فوق الكلام القديم وانشال اللي بعده");
+        if (session.lastPunchTakes > 1) snack("سجّلت " + session.lastPunchTakes + " محاولات. اضغط «المحاولات» واختر أحسنها");
+        else if (session.lastPunchTakes == 1) snack("سجّلت على الجزء المحدد بس، والباقي ما تغيّر");
+        else if (session.lastCommitRemovedAfter) snack("سجّلت فوق الكلام القديم وانشال اللي بعده");
     }
 
     private void undo() {

@@ -33,6 +33,10 @@ public final class Session {
     public Runnable onTakeCommitted;
     /** Set when the last commit replaced old audio after the take. */
     public boolean lastCommitRemovedAfter;
+    /** Takes kept by the last recording on a part (0 = it was a normal recording). */
+    public int lastPunchTakes;
+    /** The clip that the last recording on a part made. */
+    public String lastPunchClipId;
     /** Copied audio (clips relative to the copy start), for paste within this project. */
     public java.util.List<Clip> clipboard;
 
@@ -93,7 +97,13 @@ public final class Session {
     /** Put a finished take on its track. */
     public void commit(AudioEngine.Take take) {
         lastCommitRemovedAfter = false;
-        if (take != null) {
+        lastPunchTakes = 0;
+        lastPunchClipId = null;
+        if (take != null && take.punchFrom >= 0) {
+            Track t = null;
+            for (Track x : project.tracks) if (x.id.equals(take.trackId)) t = x;
+            if (t != null) commitPunch(t, take);
+        } else if (take != null) {
             Track t = null;
             for (Track x : project.tracks) if (x.id.equals(take.trackId)) t = x;
             if (t != null) {
@@ -135,6 +145,30 @@ public final class Session {
         synchronized (Session.class) {
             if (screens == 0) close();
         }
+    }
+
+    /**
+     * A recording on a part: what you sang over [from, to) replaces only that part. Looped, every
+     * full pass is a take; the last one plays and the others stay on the clip to choose from.
+     */
+    private void commitPunch(Track t, AudioEngine.Take take) {
+        long lat = take.withPlayback ? Math.max(0, Math.round(prefs.latencyMs() * Project.SAMPLE_RATE / 1000.0)) : 0;
+        java.util.List<Clip> takes = Edits.partTakes(take.sourceId, take.punchFrom, take.punchTo, take.length, take.loop, lat);
+        if (takes.isEmpty()) return;
+        history.save(project);
+        Clip c = takes.get(takes.size() - 1);
+        for (int i = 0; i < takes.size() - 1; i++) {
+            Clip o = takes.get(i);
+            Clip.Alt a = new Clip.Alt();
+            a.src = o.src; a.base = c.src; a.delta = o.srcStart - c.srcStart; a.no = o.takeNo;
+            if (c.alts == null) c.alts = new java.util.ArrayList<>();
+            c.alts.add(a);
+        }
+        Edits.insertOverwrite(t, c);
+        lastPunchTakes = takes.size();
+        lastPunchClipId = c.id;
+        engine.projectChanged(project);
+        save();
     }
 
     private void close() {

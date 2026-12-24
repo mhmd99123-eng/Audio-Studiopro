@@ -305,4 +305,39 @@ public final class Edits {
         for (Clip c : t.clips) if (pos >= c.start && pos < c.end()) best = c; // later clips draw on top
         return best;
     }
+
+    /** The takes in a part recording, as clips on the part (first pass first). */
+    public static List<Clip> partTakes(String src, long from, long to, long recorded, boolean loop, long lat) {
+        List<Clip> out = new java.util.ArrayList<>();
+        long len = to - from;
+        if (len <= 0) return out;
+        for (int p = 0; ; p++) {
+            long off = (loop ? p * len : 0) + lat;
+            if (off + len > recorded) {
+                // Stopped before the end of the part: keep what there is, if it is the only take.
+                long have = recorded - off;
+                if (out.isEmpty() && have >= MIN_LENGTH) out.add(takeClip(src, from, off, have, loop ? p + 1 : 0));
+                break;
+            }
+            out.add(takeClip(src, from, off, len, loop ? p + 1 : 0));
+            if (!loop) break;
+        }
+        return out;
+    }
+
+    private static Clip takeClip(String src, long from, long off, long len, int no) {
+        Clip c = new Clip();
+        c.id = Ids.next();
+        c.src = src;
+        c.srcStart = off;
+        c.start = from;
+        c.length = len;
+        c.takeNo = no;
+        // A little longer than a normal edge, so going in and out of the part is smooth.
+        c.fadeIn = Project.SAMPLE_RATE / 200;
+        c.fadeOut = Project.SAMPLE_RATE / 200;
+        c.clampFades();
+        return c;
+    }
+
 }

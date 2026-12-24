@@ -90,7 +90,10 @@ public final class Project {
 
     public Set<String> usedSources() {
         Set<String> s = new HashSet<>();
-        for (Track t : tracks) for (Clip c : t.clips) s.add(c.src);
+        for (Track t : tracks) for (Clip c : t.clips) {
+            s.add(c.src);
+            for (Clip.Alt a : c.validAlts()) s.add(a.src);
+        }
         return s;
     }
 
