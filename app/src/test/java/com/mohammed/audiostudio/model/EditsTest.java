@@ -210,7 +210,7 @@ public class EditsTest {
         assertEquals(20000, part.get(0).length);
     }
 
-    @Test public void takesStayAlignedAfterSplitAndSurviveSaving() {
+    @Test public void takesStayAlignedAfterSplitAndSurviveSaving() throws Exception {
         long from = 10000, to = 58000, lat = 0;
         java.util.List<Clip> t = Edits.partTakes("rec", from, to, 3 * 48000, true, lat);
         Clip c = t.get(2);
