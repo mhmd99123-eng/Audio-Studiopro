@@ -30,6 +30,7 @@ import com.mohammed.audiostudio.audio.PreviewPlayer;
 import com.mohammed.audiostudio.audio.ProjectStore;
 import com.mohammed.audiostudio.audio.SfxStore;
 import com.mohammed.audiostudio.audio.Sources;
+import com.mohammed.audiostudio.dsp.AutoTune;
 import com.mohammed.audiostudio.dsp.BlockFx;
 import com.mohammed.audiostudio.audio.Calibrator;
 import com.mohammed.audiostudio.dsp.DeReverb;
@@ -1453,6 +1454,7 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         if (timeline.hasRange())
             change.add(new Dialogs.Item(Icons.SILENCE, Theme.ACCENT2, "كتم الجزء المحدد", "يحوّل الجزء المحدد لصمت", this::silenceRange));
 
+        music.add(new Dialogs.Item(Icons.NOTE, Theme.ACCENT2, "أوتوتيون (Auto-Tune)", "يضبط نشاز الغناء على المقام، حتى البيات والرست", fx(this::tuneDialog, false)));
         music.add(new Dialogs.Item(Icons.LEVEL, Theme.ACCENT2, "مترونوم", "نقرات على السرعة اللي تبيها، ما تطلع في التصدير", this::metronomeDialog));
         Track lt = firstLoopTrack();
         if (lt != null)
@@ -2302,6 +2304,113 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
             project.voiceVariation = variation.get();
             project.voiceTilt = tilt.get();
         });
+    }
+
+    private static final float[][] TUNE_VALUES = {{0.85f, 0.7f}, {1f, 0.3f}, {1f, 0f}};
+
+    private void tuneDialog() {
+        Target g = target();
+        if (g == null) return;
+        LinearLayout box = box(g);
+        final int[] pick = {Math.max(0, Math.min(AutoTune.SCALES.length - 1, project.tuneScale)), project.tuneRoot};
+        Dialogs.Slider strength = new Dialogs.Slider(this, "القوة", 0, 100, 100, project.tuneStrength * 100, v -> Math.round(v) + "%");
+        Dialogs.Slider natural = new Dialogs.Slider(this, "الطبيعية (يحافظ على العُرَب والاهتزاز)", 0, 100, 100, project.tuneNatural * 100, v -> Math.round(v) + "%");
+        Dialogs.Slider tuning = new Dialogs.Slider(this, "الدوزان", -50, 50, 100, project.tuneCents,
+                v -> (v > 0 ? "+" : "") + Math.round(v) + " سنت");
+        int preset = -1;
+        for (int i = 0; i < TUNE_VALUES.length; i++)
+            if (Math.abs(TUNE_VALUES[i][0] - project.tuneStrength) < 0.006f && Math.abs(TUNE_VALUES[i][1] - project.tuneNatural) < 0.006f) preset = i;
+        box.addView(Dialogs.chips(this, new String[]{"طبيعي", "واضح", "روبوت"}, preset, i -> {
+            strength.set(TUNE_VALUES[i][0] * 100);
+            natural.set(TUNE_VALUES[i][1] * 100);
+        }));
+
+        String[] scales = new String[AutoTune.SCALES.length];
+        for (int i = 0; i < scales.length; i++) scales[i] = AutoTune.SCALES[i].name;
+        LinearLayout rows = new LinearLayout(this);
+        rows.setOrientation(LinearLayout.VERTICAL);
+        TextView notes = Dialogs.note(this, "");
+        Runnable names = () -> notes.setText(pick[0] == 0 ? "كل نغمات البيانو، بدون ربع تون. حدد المقام عشان الضبط يكون أدق."
+                : "النغمات: " + AutoTune.notes(pick[0], pick[1]));
+        Runnable show = () -> {
+            rows.removeAllViews();
+            rows.addView(Dialogs.note(this, "المقام"));
+            rows.addView(pickRow(scales, pick[0], i -> { pick[0] = i; names.run(); }));
+            rows.addView(Dialogs.note(this, "درجة الركوز"));
+            rows.addView(pickRow(AutoTune.NOTES, pick[1], i -> { pick[1] = i; names.run(); }));
+            names.run();
+        };
+        show.run();
+        TextView found = Dialogs.note(this, "");
+        found.setVisibility(View.GONE);
+        final boolean alone = aloneInProject(g.track);
+        final boolean[] busy = {false};
+        Runnable detect = () -> {
+            if (busy[0]) return;
+            busy[0] = true;
+            found.setVisibility(View.VISIBLE);
+            found.setText("أسمع الغناء وأدوّر المقام…");
+            worker.execute(() -> {
+                AutoTune.Found f = null;
+                try {
+                    f = AutoTune.detect(FxRunner.render(g.snapshot, g.from, (int) Math.min(g.to - g.from, 60L * SR), sources), SR);
+                } catch (Throwable ignored) { }
+                final AutoTune.Found r = f;
+                runOnUiThread(() -> {
+                    busy[0] = false;
+                    if (r == null) { found.setText("ما لقيت غناء واضح يكفي أعرف منه المقام. حدده بنفسك."); return; }
+                    pick[0] = r.scale;
+                    pick[1] = r.root;
+                    // With music around, the voice has to follow the music, not its own drift.
+                    if (alone) tuning.set(r.cents);
+                    show.run();
+                    String what = AutoTune.SCALES[r.scale].name + " على " + AutoTune.NOTES[r.root];
+                    found.setText(r.sure ? "الأقرب: " + what + ". إذا مو هو غيّره من فوق."
+                            : "يمكن يكون " + what + "، بس مو متأكد. تأكد منه وغيّره إذا مو هو.");
+                });
+            });
+        };
+        box.addView(rows);
+        box.addView(notes);
+        box.addView(found);
+        box.addView(Dialogs.button(this, "اكتشف المقام من صوتي", false, detect));
+        box.addView(strength.view);
+        box.addView(natural.view);
+        box.addView(tuning.view);
+        box.addView(Dialogs.note(this, "حطه على مسار الغناء لحاله بدون موسيقى، وبعد إزالة الضوضاء وقبل الصدى. إذا العود أو الموسيقى مدوزنة أعلى أو أوطى من العادي (لا = 440) عدّل «الدوزان»."));
+        showFx("أوتوتيون", box, g, () -> {
+            AutoTune.Params p = new AutoTune.Params();
+            p.scale = pick[0];
+            p.root = pick[1];
+            p.cents = tuning.get();
+            p.strength = strength.get() / 100f;
+            p.natural = natural.get() / 100f;
+            return offline(() -> new AutoTune(SR, p), 1.0);
+        }, "أضبط النغمات…", () -> {
+            project.tuneScale = pick[0];
+            project.tuneRoot = pick[1];
+            project.tuneCents = tuning.get();
+            project.tuneStrength = strength.get() / 100f;
+            project.tuneNatural = natural.get() / 100f;
+        });
+        if (project.tuneScale < 0) detect.run();
+    }
+
+    /** Chips that scroll sideways and start with the chosen one in view. */
+    private View pickRow(String[] names, int selected, java.util.function.Consumer<Integer> onPick) {
+        android.widget.HorizontalScrollView hs = new android.widget.HorizontalScrollView(this);
+        hs.setHorizontalScrollBarEnabled(false);
+        LinearLayout chips = Dialogs.chips(this, names, selected, onPick);
+        hs.addView(chips);
+        View c = chips.getChildAt(selected);
+        hs.post(() -> c.requestRectangleOnScreen(new android.graphics.Rect(0, 0, c.getWidth(), 1), true));
+        return hs;
+    }
+
+    /** True when no other track has music the voice should be in tune with. */
+    private boolean aloneInProject(Track t) {
+        for (Track o : project.tracks) if (!o.id.equals(t.id) && !o.click && !o.sfx && !o.clips.isEmpty()) return false;
+        return true;
     }
 
     private void tempoDialog() {

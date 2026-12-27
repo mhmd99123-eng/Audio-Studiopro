@@ -25,6 +25,9 @@ public final class Project {
     /** Voice identity settings last used in this project, and its secret contour seed. */
     public float voicePitch = -2f, voiceFormant = 0.92f, voiceVariation = 0.4f, voiceTilt = 0f;
     public long voiceSeed;
+    /** Autotune: scale (-1 = not chosen yet), tonic (0 = C), tuning in cents, strength and naturalness. */
+    public int tuneScale = -1, tuneRoot;
+    public float tuneCents, tuneStrength = 0.85f, tuneNatural = 0.7f;
     public float denoiseStrength = 0.9f;
     /** Learned noise print (dB per frequency bin), or null. */
     public float[] noiseProfile;
@@ -155,6 +158,12 @@ public final class Project {
         v.put("pitch", voicePitch); v.put("formant", voiceFormant); v.put("variation", voiceVariation);
         v.put("tilt", voiceTilt); v.put("seed", voiceSeed);
         o.put("voice", v);
+        if (tuneScale >= 0) {
+            JSONObject tn = new JSONObject();
+            tn.put("scale", tuneScale); tn.put("root", tuneRoot); tn.put("cents", tuneCents);
+            tn.put("strength", tuneStrength); tn.put("natural", tuneNatural);
+            o.put("tune", tn);
+        }
         o.put("denoiseStrength", denoiseStrength);
         if (noiseProfile != null) {
             JSONArray np = new JSONArray();
@@ -186,6 +195,14 @@ public final class Project {
             p.voiceTilt = (float) v.optDouble("tilt", p.voiceTilt);
             p.voiceSeed = v.optLong("seed", new Random().nextLong());
         } else p.voiceSeed = new Random().nextLong();
+        JSONObject tn = o.optJSONObject("tune");
+        if (tn != null) {
+            p.tuneScale = tn.optInt("scale", -1);
+            p.tuneRoot = Math.floorMod(tn.optInt("root"), 12);
+            p.tuneCents = (float) tn.optDouble("cents", 0);
+            p.tuneStrength = (float) tn.optDouble("strength", p.tuneStrength);
+            p.tuneNatural = (float) tn.optDouble("natural", p.tuneNatural);
+        }
         p.denoiseStrength = (float) o.optDouble("denoiseStrength", p.denoiseStrength);
         JSONArray np = o.optJSONArray("noiseProfile");
         if (np != null && np.length() > 0) {

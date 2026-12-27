@@ -71,7 +71,7 @@ public final class FxRunner {
         final int sr = Project.SAMPLE_RATE;
         final double ratio = fx.ratio();
         final long pad = sr * 15L / 100, xf = sr / 100;
-        final long nominal = 10L * sr, search = 2L * sr;
+        final long nominal = 10L * sr, search = Math.round(fx.searchSec() * sr);
         long total = to - from;
         long outTotal = Math.round(total * ratio);
         String id = Ids.next();

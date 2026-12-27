@@ -296,6 +296,78 @@ public class DspTest {
         return 2 * Math.hypot(c, s) / len;
     }
 
+    /** Singing: rich tone on the given notes (MIDI numbers) with vibrato, 0.6 s each. */
+    private static float[] sing(double vibrato, double... midi) {
+        int len = SR * 6 / 10;
+        float[] x = new float[len * midi.length];
+        double ph = 0;
+        for (int i = 0; i < x.length; i++) {
+            double note = midi[i / len] + vibrato * Math.sin(2 * Math.PI * 5.5 * i / SR);
+            ph += 2 * Math.PI * 440 * Math.pow(2, (note - 69) / 12) / SR;
+            for (int h = 1; h <= 10; h++) x[i] += (float) (0.15 / h * Math.sin(h * ph + h));
+        }
+        return x;
+    }
+
+    /** Pitch in the middle of note k. */
+    private static double sung(float[] x, int k) {
+        float[] f = AutoTune.pitch(x, SR);
+        double s = 0;
+        int n = 0;
+        for (int i = k * 120 + 40; i < k * 120 + 80; i++) if (f[i] > 0) { s += 69 + 12 * Math.log(f[i] / 440) / Math.log(2); n++; }
+        return s / n;
+    }
+
+    private static float[] tune(float[] x, int scale, int root, float strength, float natural) {
+        AutoTune.Params p = new AutoTune.Params();
+        p.scale = scale; p.root = root; p.strength = strength; p.natural = natural;
+        return new AutoTune(SR, p).process(x, 0);
+    }
+
+    @Test public void autoTuneMovesWrongNotesToTheScale() {
+        float[] y = tune(sing(0.2, 60.3, 61.8, 64.25, 64.7), 1, 0, 1f, 0f);
+        double[] want = {60, 62, 64, 65};
+        for (int k = 0; k < 4; k++) assertEquals(want[k], sung(y, k), 0.06);
+    }
+
+    @Test public void autoTuneKeepsQuarterTonesOfTheMaqam() {
+        // Bayati on D: the second note is E half flat. A piano scale would pull it 50 cents away.
+        float[] y = tune(sing(0, 62.2, 63.3, 65.2, 62.1), 5, 2, 1f, 0f);
+        double[] want = {62, 63.5, 65, 62};
+        for (int k = 0; k < 4; k++) assertEquals(want[k], sung(y, k), 0.06);
+    }
+
+    @Test public void autoTuneNaturalKeepsVibratoAndLeavesGoodNotesAlone() {
+        float[] x = sing(0.3, 60, 62, 64), y = tune(x, 1, 0, 0.85f, 0.7f);
+        assertEquals(x.length, y.length);
+        float[] a = AutoTune.pitch(x, SR), b = AutoTune.pitch(y, SR);
+        for (int k = 0; k < 3; k++) {
+            float la = 1e9f, ha = 0, lb = 1e9f, hb = 0;
+            for (int i = k * 120 + 30; i < k * 120 + 90; i++) {
+                la = Math.min(la, a[i]); ha = Math.max(ha, a[i]);
+                lb = Math.min(lb, b[i]); hb = Math.max(hb, b[i]);
+            }
+            assertTrue((hb / lb - 1) > 0.85 * (ha / la - 1));
+        }
+        assertEquals(1.0, Dsp.rms(y) / Dsp.rms(x), 0.03);
+    }
+
+    @Test public void autoTuneLeavesSilenceAndNoiseAlone() {
+        float[] x = new float[SR];
+        java.util.Random r = new java.util.Random(5);
+        for (int i = SR / 2; i < SR; i++) x[i] = (float) (0.05 * r.nextGaussian());
+        float[] y = tune(x, 0, 0, 1f, 0f);
+        for (int i = 0; i < SR / 2; i++) assertEquals(0f, y[i], 0f);
+        assertEquals(1.0, Dsp.rms(y) / Dsp.rms(x), 0.05);
+    }
+
+    @Test public void autoTuneFindsTheMaqam() {
+        AutoTune.Found f = AutoTune.detect(sing(0.1, 62, 63.5, 65, 67, 65, 63.5, 62, 60, 62, 67, 69, 70, 69, 67, 65, 63.5, 62), SR);
+        assertEquals("بيات", AutoTune.SCALES[f.scale].name);
+        assertEquals(2, f.root);
+        assertEquals("مي نص بيمول", AutoTune.noteName(350));
+    }
+
     @Test public void echoAndReverbStayStable() {
         float[] x = new float[SR * 4];
         for (int i = 0; i < SR / 2; i++) x[i] = (float) (0.5 * Math.sin(2 * Math.PI * 300 * i / SR));

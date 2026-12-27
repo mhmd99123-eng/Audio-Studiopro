@@ -21,12 +21,15 @@ public final class Pitch {
     /**
      * Fundamental frequency per frame (frame i is centred on sample i*hop). 0 = unvoiced.
      */
-    public static float[] track(float[] x, int sr, int hop) {
+    public static float[] track(float[] x, int sr, int hop) { return track(x, sr, hop, F_MIN, F_MAX); }
+
+    /** The same with other limits: singing goes much higher than speech. */
+    public static float[] track(float[] x, int sr, int hop, float fMin, float fMax) {
         float[] d = sr == RATE ? x : Resampler.resample(x, sr, RATE, Progress.NONE);
         double scale = (double) RATE / sr;
         int frames = x.length / hop + 1;
         int w = 480;                                   // 30 ms window at 16 kHz
-        int tauMin = (int) (RATE / F_MAX), tauMax = (int) (RATE / F_MIN);
+        int tauMin = Math.max(2, (int) (RATE / fMax)), tauMax = (int) (RATE / fMin);
         float[] f0 = new float[frames];
         float[] rms = new float[frames];
         double[] diff = new double[tauMax + 2];

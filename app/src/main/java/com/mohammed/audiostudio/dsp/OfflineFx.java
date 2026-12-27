@@ -10,6 +10,9 @@ public interface OfflineFx {
 
     double ratio();
 
+    /** How far around every 10 seconds a quiet point to cut at may be. */
+    default double searchSec() { return 2; }
+
     /** Tempo change: faster or slower, with or without keeping the pitch. */
     static OfflineFx tempo(int sr, double tempo, boolean keepPitch) {
         return new OfflineFx() {
