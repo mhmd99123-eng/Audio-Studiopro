@@ -703,7 +703,9 @@ public final class TimelineView extends View {
         String id = eng.recordingSourceId();
         if (id == null) return;
         long start = eng.recordingStart();
-        float x1 = xOf(start), x2 = Math.max(x1 + 2, Math.min(xOf(start + host.sources().length(id)), headX()));
+        long len = host.sources().length(id);
+        long off = eng.liveOffset(len);   // going round a part: show the take being sung now
+        float x1 = xOf(start), x2 = Math.max(x1 + 2, Math.min(xOf(start + len - off), headX()));
         float top = bodyTop(lane), bottom = bodyBottom(lane), rad = 12 * d;
         paint.setStyle(Paint.Style.FILL);
         r.set(Math.max(x1, -40 * d), top, x2, bottom);
@@ -711,7 +713,7 @@ public final class TimelineView extends View {
         c.drawRoundRect(r, rad, rad, paint);
         paint.setColor(Theme.alpha(Theme.RED, 0.22f));
         c.drawRoundRect(r, rad, rad, paint);
-        drawWave(c, id, 0, null, x1, x2, top, bottom, Theme.RED, 1.6f, laneF[lane]);
+        drawWave(c, id, off, null, x1, x2, top, bottom, Theme.RED, 1.6f, laneF[lane]);
     }
 
     private static float fade(Clip c, long k) {

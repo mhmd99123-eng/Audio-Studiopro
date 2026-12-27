@@ -36,11 +36,30 @@ public final class AudioEngine {
         public final long start, length;
         /** Other tracks were playing while this was recorded (needs latency compensation). */
         public final boolean withPlayback;
+        /** Recording on a chosen part: [punchFrom, punchTo), or -1. Looped: one take per pass. */
+        public long punchFrom = -1, punchTo = -1;
+        public boolean loop;
 
         Take(String trackId, String sourceId, long start, long length, boolean withPlayback) {
             this.trackId = trackId; this.sourceId = sourceId; this.start = start; this.length = length;
             this.withPlayback = withPlayback;
         }
+    }
+
+    /** How a recording runs. */
+    public static final class RecordOptions {
+        /** Play the other tracks (beat) while recording. */
+        public boolean playOthers;
+        /** Count-in in samples. */
+        public int preroll;
+        /** Hear yourself in the headphones. */
+        public boolean monitor;
+        /** Record only the part [punchFrom, punchTo) of the track; -1 = normal recording. */
+        public long punchFrom = -1, punchTo = -1;
+        /** Keep going round the part, one take per pass, until stopped. */
+        public boolean loop;
+        /** Extra samples to record after punchTo before stopping by itself. */
+        public int tail;
     }
 
     public static final int SR = Project.SAMPLE_RATE;
@@ -75,6 +94,23 @@ public final class AudioEngine {
     private volatile long prerollLeft;
     private volatile boolean recWithPlayback;
 
+    // Punch and loop recording
+    private volatile long punchFrom = -1, punchTo = -1;
+    private volatile boolean loopRec;
+    private volatile long autoStopAt;
+    private volatile boolean autoStopped;
+    /** Track heard everywhere except inside [punchFrom, punchTo) while recording it. */
+    private volatile String partialTrack;
+    /** Play nothing from the project (recording with only your own voice in the headphones). */
+    private volatile boolean silentMix;
+
+    // Headphones: your own voice (monitor) and the level of what plays (cue). Only while recording.
+    private volatile boolean monitoring;
+    private volatile float monitorGain = 1f, cueGain = 1f;
+    private final float[] ring = new float[16384];
+    private volatile long ringW, ringR;
+    private static final int SMALL = 256;
+
     public AudioEngine(Sources sources) { this.sources = sources; }
 
     public void setListener(Listener l) { listener = l; }
@@ -96,7 +132,9 @@ public final class AudioEngine {
     public long position() {
         if (state == State.RECORDING) {
             SourceWriter w = writer;
-            return recStart + (w == null ? 0 : w.length());
+            long len = w == null ? 0 : w.length();
+            if (loopRec && punchTo > punchFrom) return punchFrom + len % (punchTo - punchFrom);
+            return recStart + len;
         }
         if (state == State.PLAYING) {
             AudioTrack t = track;
@@ -125,6 +163,33 @@ public final class AudioEngine {
     public String recordingTrackId() { return state == State.RECORDING ? recTrackId : null; }
 
     public long recordingStart() { return recStart; }
+
+    /** Recording round a part: the take currently being sung starts this far into the file. */
+    public long liveOffset(long len) {
+        if (state != State.RECORDING || !loopRec || punchTo <= punchFrom) return 0;
+        long l = punchTo - punchFrom;
+        return len / l * l;
+    }
+
+    /** Looped recording: number of the pass being sung (1 = first). */
+    public int livePass() {
+        SourceWriter w = writer;
+        if (state != State.RECORDING || !loopRec || w == null || punchTo <= punchFrom) return 0;
+        return (int) (w.length() / (punchTo - punchFrom)) + 1;
+    }
+
+    public boolean isPunching() { return state == State.RECORDING && punchFrom >= 0; }
+
+    /** Your voice in the headphones while recording. Can change during the take. */
+    public void setMonitorGain(float db) { monitorGain = Dsp.dbToGain(db); }
+
+    /** The beat and other tracks in the headphones while recording. Not in the export. */
+    public void setCueGain(float db) { cueGain = Dsp.dbToGain(db); }
+
+    public boolean isMonitoring() { return state == State.RECORDING && monitoring; }
+
+    /** Turn hearing yourself on or off during a take that already hears it. */
+    public void setMonitorLive(boolean on) { if (state == State.RECORDING && track != null) monitoring = on; }
 
     public String recordingSourceId() {
         SourceWriter w = writer;
@@ -170,19 +235,47 @@ public final class AudioEngine {
     private void playLoop(AudioTrack t, long from, List<Track> initial) {
         Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO);
         Mixer mixer = new Mixer(sources);
-        float[] buf = new float[BLOCK];
-        long pos = from;
+        float[] buf = new float[BLOCK], seg = new float[BLOCK], part = new float[BLOCK];
+        long count = from;          // runs on; mapped onto the timeline (loops go round the part)
+        boolean primed = false;
         try {
             t.play();
             while (playRun) {
                 List<Track> tracks = snapshot;
                 if (tracks != initial && state == State.PLAYING) initial = tracks;
-                mixer.renderMix(initial, pos, buf, BLOCK, excludeTrack);
-                for (int i = 0; i < BLOCK; i++) buf[i] = Dsp.softClip(buf[i]);
-                int w = t.write(buf, 0, BLOCK, AudioTrack.WRITE_BLOCKING);
+                boolean rec = state == State.RECORDING;
+                // Hearing yourself: small steps, so your voice comes back quickly.
+                int n = rec && monitoring ? SMALL : BLOCK;
+                int done = 0;
+                while (done < n) {
+                    long pos = timeline(count + done);
+                    int len = n - done;
+                    if (loopRec && punchTo > punchFrom && pos >= punchFrom) len = (int) Math.min(len, punchTo - pos);
+                    if (rec && silentMix) java.util.Arrays.fill(seg, 0, len, 0f);
+                    else mixer.renderMix(initial, pos, seg, len, excludeTrack);
+                    String pt = partialTrack;
+                    if (rec && pt != null) addPartial(mixer, initial, pt, pos, seg, part, len);
+                    System.arraycopy(seg, 0, buf, done, len);
+                    done += len;
+                }
+                if (rec && cueGain != 1f) for (int i = 0; i < n; i++) buf[i] *= cueGain;
+                if (rec && monitoring) {
+                    long w = ringW, r = ringR, avail = w - r;
+                    // Keep the delay short: when the mic got ahead, skip to the newest sound.
+                    if (avail > SMALL * 3) { r = w - SMALL; avail = SMALL; }
+                    if (!primed && avail >= SMALL) primed = true;
+                    if (primed) {
+                        int k = (int) Math.min(n, avail);
+                        float g = monitorGain;
+                        for (int i = 0; i < k; i++) buf[i] += ring[(int) ((r + i) & (ring.length - 1))] * g;
+                        ringR = r + k;
+                    }
+                }
+                for (int i = 0; i < n; i++) buf[i] = Dsp.softClip(buf[i]);
+                int w = t.write(buf, 0, n, AudioTrack.WRITE_BLOCKING);
                 if (w < 0) break;
-                pos += BLOCK;
-                if (stopAtEnd && !hasLoops && pos > duration + SR / 5) {
+                count += n;
+                if (stopAtEnd && !hasLoops && count > duration + SR / 5) {
                     // Let the buffer drain, then stop.
                     main.post(this::stop);
                     break;
@@ -190,6 +283,34 @@ public final class AudioEngine {
             }
         } catch (RuntimeException e) {
             error("خطأ في التشغيل: " + e.getMessage());
+        }
+    }
+
+    /** Position on the timeline: while recording round a part, after its end it goes back to its start. */
+    private long timeline(long count) {
+        if (!loopRec || punchTo <= punchFrom || count < punchTo) return count;
+        long l = punchTo - punchFrom;
+        return punchFrom + (count - punchFrom) % l;
+    }
+
+    /** The recorded track itself: heard before and after the part being re-recorded, silent inside it. */
+    private void addPartial(Mixer mixer, List<Track> tracks, String id, long pos, float[] out, float[] tmp, int n) {
+        Track tr = null;
+        boolean anySolo = false;
+        for (Track x : tracks) { if (x.id.equals(id)) tr = x; if (x.solo) anySolo = true; }
+        if (tr == null || tr.mute || (anySolo && !tr.solo)) return;
+        long a = punchFrom, b = punchTo;
+        int ramp = SR / 200;
+        if (pos + n <= a - ramp || pos >= b + ramp) { mixer.addTrack(tr, pos, out, n, Dsp.dbToGain(tr.gainDb)); return; }
+        for (int i = 0; i < n; i++) tmp[i] = 0f;
+        mixer.addTrack(tr, pos, tmp, n, Dsp.dbToGain(tr.gainDb));
+        for (int i = 0; i < n; i++) {
+            long p = pos + i;
+            float g;
+            if (p >= a && p < b) g = 0f;
+            else if (p < a) g = Math.min(1f, (float) (a - p) / ramp);
+            else g = Math.min(1f, (float) (p - b + 1) / ramp);
+            out[i] += tmp[i] * g;
         }
     }
 
@@ -245,7 +366,17 @@ public final class AudioEngine {
      */
     @SuppressLint("MissingPermission")
     public boolean record(Track target, long at, int audioSource, AudioDeviceInfo device, boolean playOthers, int preroll) {
+        RecordOptions o = new RecordOptions();
+        o.playOthers = playOthers;
+        o.preroll = preroll;
+        return record(target, at, audioSource, device, o);
+    }
+
+    @SuppressLint("MissingPermission")
+    public boolean record(Track target, long at, int audioSource, AudioDeviceInfo device, RecordOptions o) {
         if (state != State.IDLE) stop();
+        boolean playOthers = o.playOthers;
+        int preroll = o.preroll;
         AudioRecord rec = createRecorder(audioSource, true);
         boolean isFloat = true;
         if (rec == null) { rec = createRecorder(audioSource, false); isFloat = false; }
@@ -272,11 +403,23 @@ public final class AudioEngine {
         }
         writer = w;
         sources.setLive(id, w);
-        recStart = Math.max(0, at);
+        boolean punch = o.punchFrom >= 0 && o.punchTo > o.punchFrom;
+        recStart = punch ? o.punchFrom : Math.max(0, at);
         recTrackId = target.id;
         recError = null;
         prerollLeft = Math.max(0, preroll);
-        recWithPlayback = playOthers;
+        punchFrom = punch ? o.punchFrom : -1;
+        punchTo = punch ? o.punchTo : -1;
+        loopRec = punch && o.loop;
+        autoStopAt = punch && !o.loop ? (o.punchTo - o.punchFrom) + Math.max(0, o.tail) : 0;
+        autoStopped = false;
+        partialTrack = punch ? target.id : null;
+        // You hear your timing against the track itself before the part: it counts as playback.
+        recWithPlayback = playOthers || punch;
+        ringW = 0;
+        ringR = 0;
+        boolean listen = playOthers || punch || o.monitor;
+        monitoring = o.monitor;
         recRun = true;
         setState(State.RECORDING);
         final AudioRecord r = rec;
@@ -284,7 +427,10 @@ public final class AudioEngine {
         final boolean f = isFloat;
         recThread = new Thread(() -> recordLoop(r, w, f), "record");
         recThread.start();
-        if (playOthers) play(recStart - prerollLeft, target.id, false);
+        // The track being recorded is left out (a part adds it back around the part). When only
+        // your own voice is wanted, nothing else plays.
+        silentMix = !playOthers && !punch;
+        if (listen) play(recStart - prerollLeft, target.id, false);
         return true;
     }
 
@@ -306,15 +452,17 @@ public final class AudioEngine {
         Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO);
         float[] fb = new float[BLOCK];
         short[] sb = isFloat ? null : new short[BLOCK];
+        // Hearing yourself: read the mic in small steps so it reaches the headphones sooner.
+        final int chunk = monitoring ? SMALL : BLOCK;
         long lastLevel = 0;
         float peak = 0f;
         try {
             r.startRecording();
             while (recRun) {
                 int n;
-                if (isFloat) n = r.read(fb, 0, BLOCK, AudioRecord.READ_BLOCKING);
+                if (isFloat) n = r.read(fb, 0, chunk, AudioRecord.READ_BLOCKING);
                 else {
-                    n = r.read(sb, 0, BLOCK);
+                    n = r.read(sb, 0, chunk);
                     for (int i = 0; i < Math.max(0, n); i++) fb[i] = sb[i] / 32768f;
                 }
                 if (n < 0) { recError = "انقطع المايك (" + n + ")"; break; }
@@ -325,6 +473,16 @@ public final class AudioEngine {
                     prerollLeft -= off;
                 }
                 if (n - off > 0) w.write(fb, off, n - off);
+                if (monitoring) {
+                    long rw = ringW;
+                    for (int i = 0; i < n; i++) ring[(int) ((rw + i) & (ring.length - 1))] = fb[i];
+                    ringW = rw + n;
+                }
+                if (autoStopAt > 0 && !autoStopped && w.length() >= autoStopAt) {
+                    // The part is done: stop by itself and keep the take.
+                    autoStopped = true;
+                    main.post(() -> { if (state == State.RECORDING) { Take t = stop(); deliverOrphan(t); } });
+                }
                 for (int i = 0; i < n; i++) peak = Math.max(peak, Math.abs(fb[i]));
                 long now = System.currentTimeMillis();
                 if (now - lastLevel > 40) {
@@ -371,10 +529,23 @@ public final class AudioEngine {
             sources.setLive(w.id(), null);
             long len = w.length();
             position = recStart + len;
-            if (len > 0) take = new Take(recTrackId, w.id(), recStart, len, recWithPlayback);
+            if (len > 0) {
+                take = new Take(recTrackId, w.id(), recStart, len, recWithPlayback);
+                take.punchFrom = punchFrom;
+                take.punchTo = punchTo;
+                take.loop = loopRec;
+                if (punchFrom >= 0) position = punchFrom;
+            }
             prerollLeft = 0;
         }
         writer = null;
+        punchFrom = -1;
+        punchTo = -1;
+        loopRec = false;
+        autoStopAt = 0;
+        partialTrack = null;
+        monitoring = false;
+        silentMix = false;
         return take;
     }
 

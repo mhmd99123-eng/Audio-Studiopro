@@ -40,14 +40,13 @@ def clips(): return [(t['name'],len(t['clips']),t.get('sfx',False)) for t in pro
 def main():
     sh('wm','density','450'); time.sleep(2)
     say(adb('install','-r','-g','app/build/outputs/apk/debug/app-debug.apk'))
-    # a "voice": words with pauses
-    random.seed(1); x=[]
-    for w in range(14):
-        n=int(SR*random.uniform(.8,2.2)); f=random.uniform(100,160)
+    # singing, out of tune, bayati on D
+    x=[]; ph=0
+    for m,e in zip([62,63.5,65,67,65,63.5,62,60,62,67,69,70,69,67,65,63.5,62],[.3,-.2,.35,-.3,.2,.2,-.3,.3,.1,-.35,.3,.25,-.3,.2,-.25,.2,-.2]):
+        n=int(SR*.6)
         for i in range(n):
-            t=i/SR; e=min(1,t/.03,(n-i)/SR/.05)*(.55+.45*math.sin(2*math.pi*3.7*t))
-            x.append(.3*e*(math.sin(2*math.pi*f*t)+.5*math.sin(4*math.pi*f*t)+.3*math.sin(2*math.pi*900*t)))
-        x+= [random.gauss(0,.0004) for _ in range(int(SR*random.uniform(.9,1.6)))]
+            f=440*2**((m+e+.2*math.sin(2*math.pi*5.5*i/SR)-69)/12); ph+=2*math.pi*f/SR
+            x.append(.15*min(1,i/900,(n-i)/900)*sum(math.sin(h*ph)/h for h in range(1,7)))
     open('/tmp/v.f32','wb').write(struct.pack(f'<{len(x)}f',*x))
     p=dict(version=1,id='demo',name='حلقة لوح ناني',created=1,modified=int(time.time()*1000),sampleRate=SR,tracks=[dict(id='t1',name='مسار 1',gainDb=0,clips=[dict(id='c1',src='v',srcStart=0,length=len(x),start=0,gainDb=0,fadeIn=96,fadeOut=96)])],markers=[])
     json.dump(p,open('/tmp/project.json','w'),ensure_ascii=False)
@@ -66,26 +65,15 @@ def main():
     shot('00_home')
     den=450/160
     tap('حلقة لوح ناني',wait=3); shot('01_editor')
-    swipe=lambda x1,y1,x2,y2,ms: (sh('input','swipe',*map(str,(x1,y1,x2,y2,ms))),time.sleep(1.2))
-    G='اسحب لتحت للإغلاق'
-    def grab():
-        b=find(G); return ((b[0]+b[2])//2,(b[1]+b[3])//2) if b else None
-    def tool(tab,n):
-        tap('أدوات',wait=1.5); tap(tab); tap(n,False,wait=2.5)
-    def res(n,want): say('PASS' if (grab() is None)==want else 'FAIL',n)
-    tap('أدوات',wait=1.5); x,y=grab(); swipe(x,y,x,y+700,400); res('tools sheet: pull handle closes',True)
-    tap('أدوات',wait=1.5); x,y=grab(); swipe(x,y,x,y+120,700); res('short pull returns',False); say('back in place',grab()==(x,y))
-    swipe(500,2100,500,1500,400); shot('s_scrolled'); swipe(500,1500,500,1900,500); res('scrolled list scrolls first',False)
-    swipe(500,1500,500,2200,300); time.sleep(.5)
-    if grab(): swipe(500,1500,500,2200,300)
-    res('list at top: pull closes',True)
-    tool('تحسين','كمبرسر'); x,y=grab(); sh('input','motionevent','DOWN',str(x),str(y))
-    for k in range(20,260,20): sh('input','motionevent','MOVE',str(x),str(y+k))
-    shot('s_dragging'); sh('input','motionevent','MOVE',str(x),str(y+420)); sh('input','motionevent','UP',str(x),str(y+420)); time.sleep(1); res('tool panel: pull closes',True)
-    tool('تحسين','كمبرسر'); x,y=grab(); swipe(x,y,x,y+160,60); res('quick throw closes',True)
-    tool('تحسين','كمبرسر'); sb=[b for t,c,b,k in nodes() if 'SeekBar' in k][0]; my=(sb[1]+sb[3])//2; swipe(300,my,800,my,500); res('slider still works',False); shot('s_slider'); tap('إغلاق'); res('X closes',True)
-    tap('مؤثرات',wait=1.5); x,y=grab(); swipe(x,y,x,y+700,400); res('effects sheet closes',True)
-    tap('المزيد',wait=1.5); x,y=grab(); swipe(x,y,x,y+700,400); res('more sheet closes',True); shot('s_end')
+    tap('أدوات',wait=1.5); tap('موسيقى'); shot('t1_music'); tap('أوتوتيون',False,wait=1.2); shot('t2_open'); time.sleep(10); shot('t3_found')
+    say('found', [t for t,c,b,k in nodes() if 'الأقرب' in t or 'يمكن يكون' in t or 'النغمات' in t])
+    tap('اسمع النتيجة',wait=4); shot('t4_preview'); tap('اسمع النتيجة',wait=1) if find('اسمع النتيجة') else None
+    sh('input','swipe','500','1900','500','1500','400'); time.sleep(1); shot('t5_scrolled')
+    sh('input','swipe','500','1900','500','1500','400'); time.sleep(1); shot('t6_scrolled')
+    before=proj(); tap('تطبيق',wait=2); time.sleep(12); shot('t7_applied'); p2=proj()
+    say('tune saved',p2.get('tune')); c0,c1=before['tracks'][0]['clips'],p2['tracks'][0]['clips']; say('PASS' if c0[0]['src']!=c1[0]['src'] and c0[0]['length']==c1[0]['length'] else 'FAIL','applied',c0[0]['src'],c1[0]['src'],c1[0]['length'])
+    open('shots/out.f32','wb').write(adb('exec-out','run-as',PKG,'cat','files/projects/demo/sources/'+c1[0]['src']+'.f32'))
+    tap('أدوات',wait=1.5); tap('موسيقى'); tap('أوتوتيون',False,wait=3); shot('t8_reopen'); tap('روبوت'); tap('إغلاق')
     tap('تشغيل',wait=2); say('app alive after', find('تصدير') is not None)
 def engine_playing(): return False
 try: main()

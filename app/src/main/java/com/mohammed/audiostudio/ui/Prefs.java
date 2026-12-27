@@ -58,6 +58,21 @@ public final class Prefs {
 
     public void silenceJoin(boolean v) { sp.edit().putBoolean("silenceJoin", v).apply(); }
 
+    /** Hear your own voice in the headphones while recording. */
+    public boolean monitor() { return sp.getBoolean("monitor", false); }
+
+    public void monitor(boolean v) { sp.edit().putBoolean("monitor", v).apply(); }
+
+    /** Level of your voice in the headphones (dB). */
+    public float monitorDb() { return sp.getFloat("monitorDb", 0f); }
+
+    public void monitorDb(float v) { sp.edit().putFloat("monitorDb", v).apply(); }
+
+    /** Level of the beat and other tracks in the headphones while recording (dB). */
+    public float cueDb() { return sp.getFloat("cueDb", 0f); }
+
+    public void cueDb(float v) { sp.edit().putFloat("cueDb", v).apply(); }
+
     public boolean exportWav() { return sp.getBoolean("exportWav", false); }
 
     public void exportWav(boolean v) { sp.edit().putBoolean("exportWav", v).apply(); }
