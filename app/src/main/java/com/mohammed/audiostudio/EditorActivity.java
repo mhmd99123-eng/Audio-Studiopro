@@ -2316,7 +2316,7 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         Dialogs.Slider strength = new Dialogs.Slider(this, "القوة", 0, 100, 100, project.tuneStrength * 100, v -> Math.round(v) + "%");
         Dialogs.Slider natural = new Dialogs.Slider(this, "الطبيعية (يحافظ على العُرَب والاهتزاز)", 0, 100, 100, project.tuneNatural * 100, v -> Math.round(v) + "%");
         Dialogs.Slider tuning = new Dialogs.Slider(this, "الدوزان", -50, 50, 100, project.tuneCents,
-                v -> (v > 0 ? "+" : "") + Math.round(v) + " سنت");
+                v -> "\u200e" + (v > 0 ? "+" : "") + Math.round(v) + "\u200e سنت");
         int preset = -1;
         for (int i = 0; i < TUNE_VALUES.length; i++)
             if (Math.abs(TUNE_VALUES[i][0] - project.tuneStrength) < 0.006f && Math.abs(TUNE_VALUES[i][1] - project.tuneNatural) < 0.006f) preset = i;
@@ -2330,14 +2330,15 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         LinearLayout rows = new LinearLayout(this);
         rows.setOrientation(LinearLayout.VERTICAL);
         TextView notes = Dialogs.note(this, "");
+        final boolean[] touched = {false};
         Runnable names = () -> notes.setText(pick[0] == 0 ? "كل نغمات البيانو، بدون ربع تون. حدد المقام عشان الضبط يكون أدق."
                 : "النغمات: " + AutoTune.notes(pick[0], pick[1]));
         Runnable show = () -> {
             rows.removeAllViews();
             rows.addView(Dialogs.note(this, "المقام"));
-            rows.addView(pickRow(scales, pick[0], i -> { pick[0] = i; names.run(); }));
+            rows.addView(pickRow(scales, pick[0], i -> { pick[0] = i; touched[0] = true; names.run(); }));
             rows.addView(Dialogs.note(this, "درجة الركوز"));
-            rows.addView(pickRow(AutoTune.NOTES, pick[1], i -> { pick[1] = i; names.run(); }));
+            rows.addView(pickRow(AutoTune.NOTES, pick[1], i -> { pick[1] = i; touched[0] = true; names.run(); }));
             names.run();
         };
         show.run();
@@ -2345,9 +2346,11 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         found.setVisibility(View.GONE);
         final boolean alone = aloneInProject(g.track);
         final boolean[] busy = {false};
-        Runnable detect = () -> {
+        // asked = the user pressed the button; otherwise it runs by itself the first time.
+        java.util.function.Consumer<Boolean> detect = asked -> {
             if (busy[0]) return;
             busy[0] = true;
+            touched[0] = false;
             found.setVisibility(View.VISIBLE);
             found.setText("أسمع الغناء وأدوّر المقام…");
             worker.execute(() -> {
@@ -2359,12 +2362,17 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
                 runOnUiThread(() -> {
                     busy[0] = false;
                     if (r == null) { found.setText("ما لقيت غناء واضح يكفي أعرف منه المقام. حدده بنفسك."); return; }
+                    String what = AutoTune.SCALES[r.scale].name + " على " + AutoTune.NOTES[r.root];
+                    // A wrong maqam does more harm than none: without being asked, only a sure one is chosen.
+                    if (touched[0] || !r.sure && !asked) {
+                        found.setText((r.sure ? "الأقرب من صوتك: " : "يمكن يكون ") + what + (r.sure ? "." : "، بس مو متأكد. اختره من فوق إذا هو."));
+                        return;
+                    }
                     pick[0] = r.scale;
                     pick[1] = r.root;
                     // With music around, the voice has to follow the music, not its own drift.
                     if (alone) tuning.set(r.cents);
                     show.run();
-                    String what = AutoTune.SCALES[r.scale].name + " على " + AutoTune.NOTES[r.root];
                     found.setText(r.sure ? "الأقرب: " + what + ". إذا مو هو غيّره من فوق."
                             : "يمكن يكون " + what + "، بس مو متأكد. تأكد منه وغيّره إذا مو هو.");
                 });
@@ -2373,7 +2381,7 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         box.addView(rows);
         box.addView(notes);
         box.addView(found);
-        box.addView(Dialogs.button(this, "اكتشف المقام من صوتي", false, detect));
+        box.addView(Dialogs.button(this, "اكتشف المقام من صوتي", false, () -> detect.accept(true)));
         box.addView(strength.view);
         box.addView(natural.view);
         box.addView(tuning.view);
@@ -2393,7 +2401,7 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
             project.tuneStrength = strength.get() / 100f;
             project.tuneNatural = natural.get() / 100f;
         });
-        if (project.tuneScale < 0) detect.run();
+        if (project.tuneScale < 0) detect.accept(false);
     }
 
     /** Chips that scroll sideways and start with the chosen one in view. */

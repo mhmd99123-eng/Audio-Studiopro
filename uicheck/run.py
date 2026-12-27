@@ -67,7 +67,7 @@ def main():
     tap('حلقة لوح ناني',wait=3); shot('01_editor')
     tap('أدوات',wait=1.5); tap('موسيقى'); shot('t1_music'); tap('أوتوتيون',False,wait=1.2); shot('t2_open'); time.sleep(10); shot('t3_found')
     say('found', [t for t,c,b,k in nodes() if 'الأقرب' in t or 'يمكن يكون' in t or 'النغمات' in t])
-    tap('اسمع النتيجة',wait=4); shot('t4_preview'); tap('اسمع النتيجة',wait=1) if find('اسمع النتيجة') else None
+    tap('اكتشف المقام من صوتي',wait=6); shot('t3b_asked'); tap('اسمع النتيجة',wait=4); shot('t4_preview'); tap('اسمع النتيجة',wait=1) if find('اسمع النتيجة') else None
     sh('input','swipe','500','1900','500','1500','400'); time.sleep(1); shot('t5_scrolled')
     sh('input','swipe','500','1900','500','1500','400'); time.sleep(1); shot('t6_scrolled')
     before=proj(); tap('تطبيق',wait=2); time.sleep(12); shot('t7_applied'); p2=proj()
