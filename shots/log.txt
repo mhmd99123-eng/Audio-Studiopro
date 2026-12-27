@@ -1,0 +1,29 @@
+b'Performing Streamed Install\nSuccess\n'
+files/projects:
+total 8
+drwxrwxrwx 3 u0_a192 u0_a192 4096 2026-12-27 12:43 demo
+
+files/projects/demo:
+total 16
+-rw-rw-rw- 1 u0_a192 u0_a192  326 2026-12-27 12:43 project.json
+drwxrwxrwx 2 u0_a192 u0_a192 4096 2026-12-27 12:43 sources
+
+files/projects/demo/sources:
+total 1920
+-rw-rw-rw- 1 u0_a192 u0_a192 1958400 2026-12-27 12:43 v.f32
+
+shot 00_home
+shot 01_editor
+shot t1_music
+shot t2_open
+shot t3_found
+found ['كل النغمات', 'يمكن يكون رست على ري، بس مو متأكد. اختره من فوق إذا هو.']
+shot t3b_asked
+shot t4_preview
+shot t5_scrolled
+shot t6_scrolled
+shot t7_applied
+tune saved {'scale': 6, 'root': 2, 'cents': -20, 'strength': 0.8500000238418579, 'natural': 0.699999988079071}
+PASS applied v my5ucbos 489600
+shot t8_reopen
+app alive after True
