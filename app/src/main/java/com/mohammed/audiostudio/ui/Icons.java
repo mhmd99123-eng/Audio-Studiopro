@@ -12,7 +12,7 @@ public final class Icons {
             PLUS = 15, IMPORT = 16, EXPORT = 17, MIC = 18, CHECK = 19, CLOSE = 20, DUPLICATE = 21,
             VOLUME = 22, FADE = 23, GATE = 24, VOICE = 25, SETTINGS = 26, RIPPLE = 27, SILENCE = 28,
             TRACK = 29, LEVEL = 30, JOIN = 31, SFX = 32, NOTE = 33, MUTED = 34, BACK5 = 35, FWD5 = 36, SELECT = 37, FILM = 38,
-            HEADPHONES = 39, TAKES = 40;
+            HEADPHONES = 39, TAKES = 40, LEFT = 41, RIGHT = 42, MINUS = 43, LOOP = 44;
 
     private static final Path path = new Path();
     private static final RectF rect = new RectF();
@@ -278,6 +278,29 @@ public final class Icons {
                 c.drawRoundRect(rect, h * 0.14f, h * 0.14f, p);
                 rect.set(cx + h * 0.4f, cy - h * 0.02f, cx + h * 0.78f, cy + h * 0.66f);
                 c.drawRoundRect(rect, h * 0.14f, h * 0.14f, p);
+                break;
+            case LEFT:
+            case RIGHT: {
+                stroke(p);
+                float d = type == LEFT ? -1 : 1;
+                path.moveTo(cx - d * h * 0.22f, cy - h * 0.5f);
+                path.lineTo(cx + d * h * 0.28f, cy);
+                path.lineTo(cx - d * h * 0.22f, cy + h * 0.5f);
+                c.drawPath(path, p);
+                break;
+            }
+            case MINUS:
+                stroke(p);
+                c.drawLine(cx - h * 0.55f, cy, cx + h * 0.55f, cy, p);
+                break;
+            case LOOP:
+                stroke(p);
+                rect.set(cx - h * 0.6f, cy - h * 0.6f, cx + h * 0.6f, cy + h * 0.6f);
+                c.drawArc(rect, -20, -290, false, p);
+                path.moveTo(cx + h * 0.2f, cy - h * 0.16f);
+                path.lineTo(cx + h * 0.58f, cy - h * 0.16f);
+                path.lineTo(cx + h * 0.64f, cy - h * 0.56f);
+                c.drawPath(path, p);
                 break;
             case TAKES:
                 stroke(p);

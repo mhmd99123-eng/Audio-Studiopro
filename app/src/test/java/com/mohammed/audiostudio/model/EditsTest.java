@@ -246,4 +246,20 @@ public class EditsTest {
         r.src = "processed";
         assertTrue(r.validAlts().isEmpty());
     }
+
+    @Test public void beforeCutsUndoesAfterCuts() {
+        java.util.List<long[]> cuts = java.util.Arrays.asList(new long[]{100, 200}, new long[]{500, 900});
+        for (long p : new long[]{0, 50, 99, 250, 499, 950, 2000})
+            assertEquals(p, Edits.beforeCuts(Edits.afterCuts(p, cuts), cuts));
+    }
+
+    @Test public void noiseSamplesAreRemembered() throws Exception {
+        Project p = new Project();
+        p.noiseProfile = new float[]{-50f, -60.25f};
+        p.noiseMore.add(new float[]{-40f, -45.5f});
+        Project q = Project.fromJson(p.toJson());
+        assertEquals(-60.25f, q.noiseProfile[1], 0.01f);
+        assertEquals(1, q.noiseMore.size());
+        assertEquals(-45.5f, q.noiseMore.get(0)[1], 0.01f);
+    }
 }

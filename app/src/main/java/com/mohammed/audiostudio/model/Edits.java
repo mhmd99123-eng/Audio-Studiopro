@@ -235,6 +235,15 @@ public final class Edits {
         return pos - shift;
     }
 
+    /** The other way around: where a moment of the shortened sound was before the cuts. */
+    public static long beforeCuts(long pos, List<long[]> cuts) {
+        for (long[] c : cuts) {
+            if (pos < c[0]) break;
+            pos += c[1] - c[0];
+        }
+        return pos;
+    }
+
     /** Sound effects stay on the words they were put on when pauses are taken out of the voice. */
     public static void followCuts(Project p, Track voice, List<long[]> cuts) {
         for (Track t : p.tracks) {

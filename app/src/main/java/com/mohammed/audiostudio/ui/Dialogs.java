@@ -111,6 +111,12 @@ public final class Dialogs {
      */
     public static Dialog dock(Activity a, String title, TextView status, View content, View lead,
                               String ok, Runnable onOk, String second, Runnable onSecond) {
+        return dock(a, title, status, content, lead, ok, onOk, second, onSecond, 0.37f);
+    }
+
+    /** @param share how much of the screen height the content may take before it scrolls */
+    public static Dialog dock(Activity a, String title, TextView status, View content, View lead,
+                              String ok, Runnable onOk, String second, Runnable onSecond, float share) {
         Dialog d = new Dialog(a);
         LinearLayout box = new LinearLayout(a);
         box.setOrientation(LinearLayout.VERTICAL);
@@ -128,7 +134,7 @@ public final class Dialogs {
         x.setOnClickListener(v -> d.dismiss());
         head.addView(x, new LinearLayout.LayoutParams(Theme.dp(a, 42), Theme.dp(a, 42)));
         box.addView(head);
-        ScrollView sv = new LimitedScroll(a, Math.round(a.getResources().getDisplayMetrics().heightPixels * 0.37f));
+        ScrollView sv = new LimitedScroll(a, Math.round(a.getResources().getDisplayMetrics().heightPixels * share));
         sv.addView(content);
         box.addView(sv);
         LinearLayout foot = new LinearLayout(a);

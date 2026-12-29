@@ -12,6 +12,7 @@ public final class PreviewPlayer {
     private AudioTrack track;
     private Thread loopThread;
     private volatile boolean looping;
+    private boolean repeat;
     private int from, length;
     private long startedAt;
 
@@ -76,15 +77,25 @@ public final class PreviewPlayer {
     /** How far the sound that is playing has come, in samples (0 when nothing plays). */
     public synchronized int position() {
         if (track == null || loopThread != null) return 0;
-        return (int) Math.min(length, from + (System.nanoTime() - startedAt) * Project.SAMPLE_RATE / 1_000_000_000L);
+        long at = from + (System.nanoTime() - startedAt) * Project.SAMPLE_RATE / 1_000_000_000L;
+        return (int) (repeat && length > 0 ? at % length : Math.min(length, at));
     }
 
     /** Plays from sample `at`, so before and after can be compared at the same word. */
-    public synchronized void play(float[] samples, int at) {
+    public void play(float[] samples, int at) { play(samples, at, false); }
+
+    /** Plays a short part over and over until stop(), for example a noise sample. */
+    public void repeat(float[] samples) { play(samples, 0, true); }
+
+    /** Is repeat() what is playing? */
+    public synchronized boolean isRepeating() { return track != null && repeat; }
+
+    private synchronized void play(float[] samples, int at, boolean again) {
         stop();
         if (samples == null || samples.length == 0) return;
         float[] s = new float[samples.length];
         for (int i = 0; i < s.length; i++) s[i] = Dsp.softClip(samples[i]);
+        if (again) { Dsp.fadeIn(s, 240); Dsp.fadeOut(s, 240); }   // no click where it starts over
         try {
             track = new AudioTrack.Builder()
                     .setAudioAttributes(new AudioAttributes.Builder()
@@ -101,6 +112,8 @@ public final class PreviewPlayer {
             from = at > 0 && at < s.length ? at : 0;
             length = s.length;
             if (from > 0) track.setPlaybackHeadPosition(from);
+            repeat = again;
+            if (again) track.setLoopPoints(0, s.length, -1);
             track.play();
             startedAt = System.nanoTime();
         } catch (RuntimeException e) {
@@ -110,11 +123,12 @@ public final class PreviewPlayer {
 
     public synchronized boolean isPlaying() {
         if (loopThread != null) return looping;
-        return track != null && track.getPlayState() == AudioTrack.PLAYSTATE_PLAYING && position() < length;
+        return track != null && track.getPlayState() == AudioTrack.PLAYSTATE_PLAYING && (repeat || position() < length);
     }
 
     public synchronized void stop() {
         looping = false;
+        repeat = false;
         if (loopThread != null) {
             try { loopThread.join(500); } catch (InterruptedException ignored) { }
             loopThread = null;

@@ -14,12 +14,14 @@ import java.util.Optional;
 /**
  * AI noise removal with DeepFilterNet3 (streaming ONNX export from the torchDF project,
  * 48 kHz, 512-sample hop). Each call of the model takes one hop of audio plus the recurrent
- * state and returns one enhanced hop delayed by 512 samples.
+ * state and returns one enhanced hop. The model looks two hops ahead and overlaps one, so its
+ * output comes three hops (1536 samples) after the input; the untouched signal is delayed by the
+ * same amount before the two are mixed, otherwise anything below full strength sounds hollow.
  */
 public final class DeepFilter extends BlockFx implements AutoCloseable {
     public static final int SAMPLE_RATE = 48000;
     private static final int HOP = 512;
-    private static final int DELAY = 512; // fft_size - hop_size
+    private static final int DELAY_HOPS = 3; // two of look-ahead, one of overlap
 
     private static final String[] STATE_NAMES = {
             "erb_norm_state", "band_unit_norm_state", "analysis_mem", "synthesis_mem",
@@ -33,7 +35,8 @@ public final class DeepFilter extends BlockFx implements AutoCloseable {
     private final OrtEnvironment env;
     private final OrtSession session;
     private final float[][] states = new float[STATE_NAMES.length][];
-    private final float[] prevIn = new float[HOP];
+    private final float[][] past = new float[DELAY_HOPS][HOP];
+    private int oldest;
     private final float strength;
 
     /**
@@ -59,7 +62,7 @@ public final class DeepFilter extends BlockFx implements AutoCloseable {
     }
 
     @Override
-    protected int algorithmicLatency() { return DELAY; }
+    protected int algorithmicLatency() { return DELAY_HOPS * HOP; }
 
     @Override
     protected void processBlock(float[] in, float[] out) {
@@ -83,10 +86,10 @@ public final class DeepFilter extends BlockFx implements AutoCloseable {
                     states[i] = next;
                 }
             }
-            // The enhanced hop lines up with the previous input hop.
+            float[] dry = past[oldest];
             for (int i = 0; i < HOP; i++) {
                 float w = Float.isNaN(wet[i]) ? 0f : wet[i];
-                out[i] = strength * w + (1f - strength) * prevIn[i];
+                out[i] = strength * w + (1f - strength) * dry[i];
             }
         } catch (OrtException e) {
             throw new RuntimeException(e);
@@ -94,7 +97,8 @@ public final class DeepFilter extends BlockFx implements AutoCloseable {
             for (OnnxTensor t : feed.values()) t.close();
             if (result != null) result.close();
         }
-        System.arraycopy(in, 0, prevIn, 0, HOP);
+        System.arraycopy(in, 0, past[oldest], 0, HOP);
+        oldest = (oldest + 1) % DELAY_HOPS;
     }
 
     @Override

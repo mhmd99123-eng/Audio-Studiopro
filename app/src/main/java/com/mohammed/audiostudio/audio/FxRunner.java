@@ -1,6 +1,7 @@
 package com.mohammed.audiostudio.audio;
 
 import com.mohammed.audiostudio.dsp.BlockFx;
+import com.mohammed.audiostudio.dsp.PauseFinder;
 import com.mohammed.audiostudio.dsp.Progress;
 import com.mohammed.audiostudio.model.Clip;
 import com.mohammed.audiostudio.model.Edits;
@@ -159,11 +160,9 @@ public final class FxRunner {
         return c;
     }
 
-    /** Find pauses in [from, to) of the track. Positions are on the timeline. */
-    public static java.util.List<com.mohammed.audiostudio.dsp.Dynamics.Span> findSilence(Track track, long from, long to,
-            float thresholdDb, double minSeconds, Sources sources, Progress progress) {
-        com.mohammed.audiostudio.dsp.Dynamics.SilenceFinder f =
-                new com.mohammed.audiostudio.dsp.Dynamics.SilenceFinder(Project.SAMPLE_RATE, thresholdDb, minSeconds);
+    /** Measure [from, to) of the track for finding pauses. Positions it reports start at 0 = from. */
+    public static PauseFinder measurePauses(Track track, long from, long to, Sources sources, Progress progress) {
+        PauseFinder f = new PauseFinder(Project.SAMPLE_RATE);
         Mixer m = new Mixer(sources);
         float[] buf = new float[CHUNK];
         for (long p = from; p < to; p += CHUNK) {
@@ -173,10 +172,19 @@ public final class FxRunner {
             f.add(buf, n);
             if (!progress.update((float) (p - from) / (to - from))) throw new Progress.Cancelled();
         }
-        java.util.List<com.mohammed.audiostudio.dsp.Dynamics.Span> out = new java.util.ArrayList<>();
-        for (com.mohammed.audiostudio.dsp.Dynamics.Span s : f.finish())
-            out.add(new com.mohammed.audiostudio.dsp.Dynamics.Span(s.start + from, s.end + from));
-        return out;
+        return f;
+    }
+
+    /**
+     * What to cut from [from, to) of the track so that every pause longer than minSeconds ends up
+     * keepSeconds long. Positions are on the timeline.
+     */
+    public static java.util.List<long[]> pauseCuts(PauseFinder f, long from, float thresholdDb, float minSeconds,
+            float keepSeconds, boolean skipSmall) {
+        java.util.List<long[]> cuts = PauseFinder.cuts(
+                f.find(thresholdDb, Math.max(minSeconds, keepSeconds + 0.05f), skipSmall), keepSeconds, Project.SAMPLE_RATE);
+        for (long[] c : cuts) { c[0] += from; c[1] += from; }
+        return cuts;
     }
 
     /** Replace [from, to) of the track by the processed source. */

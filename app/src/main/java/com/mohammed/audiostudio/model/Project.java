@@ -31,6 +31,8 @@ public final class Project {
     public float denoiseStrength = 0.9f;
     /** Learned noise print (dB per frequency bin), or null. */
     public float[] noiseProfile;
+    /** More noise samples, when the noise changes along the recording. */
+    public final java.util.List<float[]> noiseMore = new java.util.ArrayList<>();
     /** When the project came from a video: its length in samples (0 = not a video) and its name. */
     public long videoLength;
     public String videoName;
@@ -166,15 +168,28 @@ public final class Project {
         }
         o.put("denoiseStrength", denoiseStrength);
         if (noiseProfile != null) {
-            JSONArray np = new JSONArray();
-            for (float nv : noiseProfile) np.put(Math.round(nv * 100) / 100.0);
-            o.put("noiseProfile", np);
+            o.put("noiseProfile", profileJson(noiseProfile));
+            JSONArray more = new JSONArray();
+            for (float[] m : noiseMore) more.put(profileJson(m));
+            if (more.length() > 0) o.put("noiseMore", more);
         }
         if (videoLength > 0) {
             o.put("videoLength", videoLength);
             o.put("videoName", videoName == null ? "" : videoName);
         }
         return o;
+    }
+
+    private static JSONArray profileJson(float[] db) throws JSONException {
+        JSONArray a = new JSONArray();
+        for (float v : db) a.put(Math.round(v * 100) / 100.0);
+        return a;
+    }
+
+    private static float[] profile(JSONArray a) {
+        float[] db = new float[a.length()];
+        for (int i = 0; i < db.length; i++) db[i] = (float) a.optDouble(i, -120);
+        return db;
     }
 
     public static Project fromJson(JSONObject o) {
@@ -205,9 +220,11 @@ public final class Project {
         }
         p.denoiseStrength = (float) o.optDouble("denoiseStrength", p.denoiseStrength);
         JSONArray np = o.optJSONArray("noiseProfile");
-        if (np != null && np.length() > 0) {
-            p.noiseProfile = new float[np.length()];
-            for (int i = 0; i < np.length(); i++) p.noiseProfile[i] = (float) np.optDouble(i, -120);
+        if (np != null && np.length() > 0) p.noiseProfile = profile(np);
+        JSONArray more = o.optJSONArray("noiseMore");
+        for (int i = 0; more != null && i < more.length(); i++) {
+            JSONArray m = more.optJSONArray(i);
+            if (m != null && np != null && m.length() == np.length()) p.noiseMore.add(profile(m));
         }
         p.videoLength = o.optLong("videoLength", 0);
         p.videoName = o.optString("videoName", null);

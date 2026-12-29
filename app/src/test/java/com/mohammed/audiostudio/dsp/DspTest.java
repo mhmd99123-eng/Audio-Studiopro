@@ -126,16 +126,57 @@ public class DspTest {
         assertEquals(1f, y[10000], 1e-6f);
     }
 
-    @Test public void silenceFinderFindsPauses() {
-        float[] x = new float[SR * 3];
-        for (int i = 0; i < SR; i++) x[i] = (float) (0.3 * Math.sin(i * 0.05));
-        for (int i = 2 * SR; i < 3 * SR; i++) x[i] = (float) (0.3 * Math.sin(i * 0.05));
-        Dynamics.SilenceFinder f = new Dynamics.SilenceFinder(SR, -40, 0.5);
-        f.add(x, x.length);
-        java.util.List<Dynamics.Span> s = f.finish();
+    private static NoiseReduce.Profile[] one(NoiseReduce.Profile p) { return new NoiseReduce.Profile[]{p}; }
+
+    /** One-second "words" (a buzzing voice) at the given seconds, in a quiet room. */
+    private static float[] words(double secs, double... at) {
+        java.util.Random r = new java.util.Random(9);
+        float[] x = new float[(int) (secs * SR)];
+        for (int i = 0; i < x.length; i++) x[i] = (float) (r.nextGaussian() * 0.002);
+        for (double w : at) for (int i = 0; i < SR; i++)
+            for (int h = 1; h <= 8; h++) x[(int) (w * SR) + i] += (float) (0.15 / h * Math.sin(2 * Math.PI * 130 * h * i / SR));
+        return x;
+    }
+
+    private static java.util.List<PauseFinder.Span> pauses(float[] x, boolean skipSmall) {
+        PauseFinder f = new PauseFinder(SR);
+        for (int p = 0; p < x.length; p += 5000) f.add(java.util.Arrays.copyOfRange(x, p, Math.min(x.length, p + 5000)), Math.min(5000, x.length - p));
+        return f.find(f.autoThresholdDb(), 0.7, skipSmall);
+    }
+
+    @Test public void pausesAreFound() {
+        java.util.List<PauseFinder.Span> s = pauses(words(6, 0, 3), true);
+        assertEquals(2, s.size());
+        assertEquals(SR, s.get(0).start, SR / 20);
+        assertEquals(3 * SR, s.get(0).end, SR / 20);
+        assertEquals(6 * SR, s.get(1).end);
+    }
+
+    @Test public void clicksAndBreathsDoNotSplitAPause() {
+        float[] x = words(5, 0, 4);
+        java.util.Random r = new java.util.Random(2);
+        for (int i = 0; i < SR / 100; i++) x[SR * 3 / 2 + i] += (float) (0.1 * r.nextGaussian());   // click
+        for (int i = 0; i < SR * 3 / 10; i++) x[SR * 5 / 2 + i] += (float) (0.012 * r.nextGaussian() * Math.sin(Math.PI * i / (SR * 0.3)));   // breath
+        assertTrue(pauses(x, false).size() != 1 || pauses(x, false).get(0).end < 3 * SR);
+        java.util.List<PauseFinder.Span> s = pauses(x, true);
         assertEquals(1, s.size());
-        assertEquals(SR, s.get(0).start, SR / 50);
-        assertEquals(2 * SR, s.get(0).end, SR / 50);
+        assertEquals(SR, s.get(0).start, SR / 20);
+        assertEquals(4 * SR, s.get(0).end, SR / 20);
+    }
+
+    /** A short quiet word between two pauses must never be taken for a breath. */
+    @Test public void quietWordIsKept() {
+        float[] x = words(5, 0, 4);
+        for (int i = 0; i < SR / 5; i++)
+            for (int h = 1; h <= 8; h++) x[SR * 5 / 2 + i] += (float) (0.018 / h * Math.sin(2 * Math.PI * 130 * h * i / SR));
+        assertEquals(2, pauses(x, true).size());
+    }
+
+    @Test public void cutsLeaveTheWantedLength() {
+        java.util.List<long[]> c = PauseFinder.cuts(java.util.Collections.singletonList(new PauseFinder.Span(SR, 3 * SR)), 0.5f, SR);
+        assertEquals(1, c.size());
+        assertEquals(1.5 * SR, c.get(0)[1] - c.get(0)[0], 2);
+        assertTrue(c.get(0)[0] - SR > 3 * SR - c.get(0)[1]);
     }
 
     @Test public void deReverbKeepsDirectSound() {
@@ -152,12 +193,12 @@ public class DspTest {
         java.util.Random r = new java.util.Random(7);
         float[] noise = new float[SR * 3];
         for (int i = 0; i < noise.length; i++) noise[i] = (float) (r.nextGaussian() * 0.01);
-        NoiseReduce.Profile p = NoiseReduce.learn(java.util.Arrays.copyOf(noise, SR), false);
+        NoiseReduce.Profile p = NoiseReduce.learn(java.util.Arrays.copyOf(noise, SR));
         assertEquals(-40f, p.levelDb(), 1.5f);
         float[] x = noise.clone();
         float[] tone = sine(440, 0.3f, SR * 3);
         for (int i = SR * 2; i < SR * 3; i++) x[i] += tone[i];
-        float[] y = BlockFx.runArray(new NoiseReduce(p, 15, 6, SR), x, Progress.NONE);
+        float[] y = BlockFx.runArray(NoiseReduce.of(one(p), 15, 0.3f, SR), x, Progress.NONE);
         double nIn = Dsp.rms(java.util.Arrays.copyOfRange(x, SR / 2, SR * 3 / 2));
         double nOut = Dsp.rms(java.util.Arrays.copyOfRange(y, SR / 2, SR * 3 / 2));
         assertTrue(Dsp.gainToDb(nOut / nIn) < -10f);
@@ -166,19 +207,71 @@ public class DspTest {
         assertEquals(tIn, tOut, tIn * 0.1);
     }
 
+    private static float[] hiss(double secs, double amp, int seed) {
+        java.util.Random r = new java.util.Random(seed);
+        float[] x = new float[(int) (secs * SR)];
+        for (int i = 0; i < x.length; i++) x[i] = (float) (r.nextGaussian() * amp);
+        return x;
+    }
+
+    private static float change(float[] x, float[] y, double from, double to) {
+        return Dsp.gainToDb(Dsp.rms(java.util.Arrays.copyOfRange(y, (int) (from * SR), (int) (to * SR)))
+                / Dsp.rms(java.util.Arrays.copyOfRange(x, (int) (from * SR), (int) (to * SR))));
+    }
+
+    /** The fan gets 5 dB louder than it was in the sample. */
+    @Test public void noisePrintFollowsLouderNoise() {
+        float[] x = hiss(6, 0.01, 4);
+        for (int i = 3 * SR; i < x.length; i++) x[i] *= 1.78f;
+        NoiseReduce.Profile p = NoiseReduce.learn(java.util.Arrays.copyOf(x, SR));
+        float[] y = BlockFx.runArray(NoiseReduce.of(one(p), 20, 0.3f, SR), x, Progress.NONE);
+        assertTrue(change(x, y, 1, 3) < -17f);
+        assertTrue(change(x, y, 4.5, 6) < -17f);
+    }
+
+    @Test public void noisePrintSwitchesBetweenSamples() {
+        float[] x = hiss(6, 0.02, 5);
+        float low = 0;
+        for (int i = 0; i < 3 * SR; i++) { low += 0.05f * (x[i] - low); x[i] = low * 3; }   // dull first, bright later
+        NoiseReduce.Profile a = NoiseReduce.learn(java.util.Arrays.copyOf(x, SR));
+        NoiseReduce.Profile b = NoiseReduce.learn(java.util.Arrays.copyOfRange(x, 5 * SR, 6 * SR));
+        float[] y = BlockFx.runArray(NoiseReduce.of(new NoiseReduce.Profile[]{a, b}, 20, 0.3f, SR), x, Progress.NONE);
+        assertTrue(change(x, y, 1, 2.8) < -17f);
+        assertTrue(change(x, y, 4, 6) < -17f);
+    }
+
+    /** Words inside the noise sample are left out, and the user is told. */
+    @Test public void noiseSampleIgnoresWords() {
+        float[] x = words(4, 2);
+        NoiseReduce.Profile clean = NoiseReduce.learn(java.util.Arrays.copyOf(x, 3 * SR / 2));
+        NoiseReduce.Profile mixed = NoiseReduce.learn(java.util.Arrays.copyOf(x, 5 * SR / 2));
+        assertTrue(clean.dropped < 0.05f);
+        assertTrue(mixed.dropped > 0.12f);
+        assertEquals(clean.levelDb(), mixed.levelDb(), 2f);
+        assertEquals(null, NoiseReduce.learn(new float[SR]));
+    }
+
+    @Test public void blendLinesUpBothSides() {
+        float[] x = sine(700, 0.2f, SR);
+        NoiseReduce.Profile p = NoiseReduce.learn(hiss(1, 1e-5, 1));
+        Blend b = new Blend(new Dynamics.Gain(0f), NoiseReduce.of(one(p), 10, 0.3f, SR), 0.5f);
+        float[] y = BlockFx.runArray(b, x, Progress.NONE);
+        for (int i = SR / 4; i < SR * 3 / 4; i++) assertEquals(x[i], y[i], 2e-3f);
+    }
+
     /** The low harmonics (the "body" of a voice) must come through the noise print untouched. */
     @Test public void noisePrintKeepsVoiceBody() {
         java.util.Random r = new java.util.Random(3);
         int n = SR * 3;
         float[] x = new float[n];
         for (int i = 0; i < n; i++) x[i] = (float) (r.nextGaussian() * 0.02);
-        NoiseReduce.Profile p = NoiseReduce.learn(java.util.Arrays.copyOf(x, SR), false);
+        NoiseReduce.Profile p = NoiseReduce.learn(java.util.Arrays.copyOf(x, SR));
         float[] voice = new float[n];
         for (int h = 1; h <= 25; h++)
             for (int i = SR + SR / 2; i < n; i++)
                 voice[i] += (float) (0.12 / h * Math.sin(2 * Math.PI * 120 * h * i / SR + h));
         for (int i = 0; i < n; i++) x[i] += voice[i];
-        float[] y = BlockFx.runArray(new NoiseReduce(p, 24, 6, SR), x, Progress.NONE);
+        float[] y = BlockFx.runArray(NoiseReduce.of(one(p), 24, 0.3f, SR), x, Progress.NONE);
         for (int h = 1; h <= 3; h++) {
             double in = amp(voice, 120 * h, SR * 2, SR), out = amp(y, 120 * h, SR * 2, SR);
             assertEquals(1.0, out / in, 0.1);

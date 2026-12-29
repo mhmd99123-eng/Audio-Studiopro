@@ -34,12 +34,15 @@ import com.mohammed.audiostudio.dsp.AutoTune;
 import com.mohammed.audiostudio.dsp.BlockFx;
 import com.mohammed.audiostudio.audio.Calibrator;
 import com.mohammed.audiostudio.dsp.DeReverb;
+import com.mohammed.audiostudio.dsp.Blend;
 import com.mohammed.audiostudio.dsp.NoiseReduce;
+import com.mohammed.audiostudio.dsp.PauseFinder;
 import com.mohammed.audiostudio.dsp.DeHum;
 import com.mohammed.audiostudio.dsp.DeClick;
 import com.mohammed.audiostudio.dsp.Space;
 import com.mohammed.audiostudio.dsp.Tempo;
 import com.mohammed.audiostudio.ui.WavePicker;
+import com.mohammed.audiostudio.ui.WaveTools;
 import com.mohammed.audiostudio.dsp.DeepFilter;
 import com.mohammed.audiostudio.model.ChainConfig;
 import com.mohammed.audiostudio.model.Marker;
@@ -1433,8 +1436,8 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         if (engine.state() == AudioEngine.State.RECORDING) { Dialogs.toast(this, "أوقف التسجيل أول"); return; }
         List<Dialogs.Item> clean = new ArrayList<>(), better = new ArrayList<>(), change = new ArrayList<>(), music = new ArrayList<>();
         clean.add(new Dialogs.Item(Icons.WAND, Theme.ACCENT2, "سلسلة القناة ⚡", "كل أدواتك المفضلة بضغطة وحدة", fx(this::chainDialog, false)));
-        clean.add(new Dialogs.Item(Icons.SILENCE, Theme.ACCENT2, "إزالة الصمت", "يشيل الفراغات بين الكلام ويدمج الصوت قطعة وحدة", () -> videoGuard("«إزالة الصمت»", null, fx(this::silenceDialog, false))));
-        clean.add(new Dialogs.Item(Icons.GATE, Theme.ACCENT2, "إزالة الضوضاء بعينة", "تحدد مكان الضوضاء (مكيف، مروحة) وتنشال من التسجيل كله", this::noisePrintDialog));
+        clean.add(new Dialogs.Item(Icons.SILENCE, Theme.ACCENT2, "إزالة الصمت", "تشوف الفراغات قبل القص وتختار وش ينشال", () -> videoGuard("«إزالة الصمت»", null, fx(this::silenceDialog, false))));
+        clean.add(new Dialogs.Item(Icons.GATE, Theme.ACCENT2, "إزالة الضوضاء بعينة", "تحدد مكان الضجة (مكيف، مروحة) وتنشال من التسجيل كله", this::noisePrintDialog));
         clean.add(new Dialogs.Item(Icons.WAND, Theme.ACCENT2, "إزالة الضوضاء بالذكاء الاصطناعي", "تلقائي، للضجة المتغيرة (شارع، ناس)", fx(this::denoiseDialog, false)));
         clean.add(new Dialogs.Item(Icons.VOICE, Theme.ACCENT2, "إزالة صدى الغرفة", "يخفف الرنّة والصدى", fx(this::dereverbDialog, false)));
         clean.add(new Dialogs.Item(Icons.FADE, Theme.ACCENT2, "مزيل الصفير (De-esser)", "يخفف حدّة السين والشين والصاد", fx(this::deEsserDialog, false)));
@@ -1630,6 +1633,8 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         String clipId;
         /** WHOLE, CLIP or RANGE. */
         int scope;
+        /** Where listening starts when the tool has its own waveform; null = at the playhead. */
+        Supplier<Long> listenAt;
     }
 
     private static final int WHOLE = 0, CLIP = 1, RANGE = 2;
@@ -1784,19 +1789,41 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         };
     }
 
-    /** Play button and before/after switch. Switching while it plays goes on at the same word. */
-    private View previewBar(Target g, Supplier<Job> job, TextView status) {
+    private View previewBar(Target g, Supplier<Job> job, TextView status) { return previewBar(g, job, status, false); }
+
+    /** What a cleaning job takes away: if words can be heard in it, it is set too strong. */
+    private static Job removedBy(Job job) {
+        return new Job() {
+            @Override public double ratio() { return 1.0; }
+
+            @Override public String run(Target g, Progress p) { throw new IllegalStateException(); }
+
+            @Override public float[] preview(float[] in, int lead, long startSample) throws Exception {
+                float[] out = job.preview(in, lead, startSample);
+                for (int i = 0; i < out.length; i++) out[i] = in[lead + i] - out[i];
+                return out;
+            }
+        };
+    }
+
+    /**
+     * Play button and a switch between after, before and (for cleaning tools) only what was
+     * removed. Switching while it plays goes on at the same word.
+     */
+    private View previewBar(Target g, Supplier<Job> job, TextView status, boolean withRemoved) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        final boolean[] before = {false}, on = {false};
+        final int AFTER = 0, BEFORE = 1, REMOVED = 2;
+        final int[] show = {AFTER};
+        final boolean[] on = {false};
         IconButton play = new IconButton(this, Icons.PLAY, null).background(Theme.SURFACE2).scale(0.44f);
         play.setContentDescription("اسمع النتيجة");
-        TextView[] seg = new TextView[2];
-        String[] names = {"بعد", "قبل"};
+        String[] names = withRemoved ? new String[]{"بعد", "قبل", "اللي انشال"} : new String[]{"بعد", "قبل"};
+        TextView[] seg = new TextView[names.length];
         Runnable style = () -> {
-            for (int i = 0; i < 2; i++) {
-                boolean sel = (i == 1) == before[0];
+            for (int i = 0; i < seg.length; i++) {
+                boolean sel = i == show[0];
                 seg[i].setBackground(sel ? Theme.rounded(Theme.TEXT, Theme.dpf(this, 20)) : null);
                 seg[i].setTextColor(sel ? Theme.BG : Theme.TEXT2);
             }
@@ -1805,15 +1832,16 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         final Runnable[] watch = new Runnable[1];
         watch[0] = () -> {
             if (!on[0]) return;
-            if (!previewBusy.get() && !preview.isPlaying()) { on[0] = false; status.setText(""); style.run(); return; }
+            if (!previewBusy.get() && (!preview.isPlaying() || preview.isRepeating())) { on[0] = false; status.setText(""); style.run(); return; }
             play.postDelayed(watch[0], 150);
         };
         java.util.function.Consumer<Boolean> start = keep -> {
-            Job j = before[0] ? null : job.get();
-            if (j == null && !before[0]) return;
+            Job j = show[0] == BEFORE ? null : job.get();
+            if (j == null && show[0] != BEFORE) return;
+            if (show[0] == REMOVED) j = removedBy(j);
             on[0] = true;
             style.run();
-            previewRun(g, j, before[0], status, keep);
+            previewRun(g, j, show[0] == BEFORE, status, keep);
             play.removeCallbacks(watch[0]);
             play.postDelayed(watch[0], 300);
         };
@@ -1827,17 +1855,17 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         int p = Theme.dp(this, 4);
         box.setPadding(p, p, p, p);
         box.setBackground(Theme.rounded(Theme.SURFACE2, Theme.dpf(this, 24)));
-        for (int i = 0; i < 2; i++) {
-            final boolean b = i == 1;
-            seg[i] = Theme.text(this, names[i], 14, Theme.TEXT2, true);
+        for (int i = 0; i < seg.length; i++) {
+            final int which = i;
+            seg[i] = Theme.text(this, names[i], withRemoved ? 13 : 14, Theme.TEXT2, true);
             seg[i].setGravity(Gravity.CENTER);
             seg[i].setOnClickListener(v -> {
-                if (before[0] == b && on[0]) return;
-                before[0] = b;
+                if (show[0] == which && on[0]) return;
+                show[0] = which;
                 start.accept(on[0]);
                 style.run();
             });
-            box.addView(seg[i], new LinearLayout.LayoutParams(Theme.dp(this, 56), ViewGroup.LayoutParams.MATCH_PARENT));
+            box.addView(seg[i], new LinearLayout.LayoutParams(Theme.dp(this, i == REMOVED ? 76 : withRemoved ? 44 : 56), ViewGroup.LayoutParams.MATCH_PARENT));
         }
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, Theme.dp(this, 48));
         lp.setMarginStart(Theme.dp(this, 8));
@@ -1856,7 +1884,8 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         status.setText(original ? "" : "أحضّر…");
         final long ctx = FxRunner.defaultContext();
         // Preview from the playhead when it is inside the target, else from its start.
-        long ph = engine.position();
+        final Long own = g.listenAt == null ? null : g.listenAt.get();
+        long ph = own != null ? own : engine.position();
         final long from = ph > g.from && ph < g.to - SR / 2 ? ph : g.from;
         final boolean fromHead = from != g.from;
         worker.execute(() -> {
@@ -1874,7 +1903,7 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
             if (serial != previewSerial) return;   // another one was asked for meanwhile
             previewBusy.set(false);
             final String fe = err;
-            String where = fromHead ? "10 ثواني من المؤشر" : "أول 10 ثواني";
+            String where = !fromHead ? "أول 10 ثواني" : own != null ? "10 ثواني من اللي قدامك" : "10 ثواني من المؤشر";
             runOnUiThread(() -> status.setText(fe == null ? where : "خطأ: " + fe));
         });
     }
@@ -1940,8 +1969,12 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
     }
 
     private void showFx(String title, LinearLayout box, Target g, Supplier<Job> job, String working, Runnable beforeApply) {
+        showFx(title, box, g, false, job, working, beforeApply);
+    }
+
+    private void showFx(String title, LinearLayout box, Target g, boolean withRemoved, Supplier<Job> job, String working, Runnable beforeApply) {
         TextView status = Theme.text(this, "", 12.5f, Theme.TEXT2, false);
-        toolPanel = Dialogs.dock(this, title, status, box, previewBar(g, job, status), "تطبيق", () -> {
+        toolPanel = Dialogs.dock(this, title, status, box, previewBar(g, job, status, withRemoved), "تطبيق", () -> {
             if (beforeApply != null) beforeApply.run();
             apply(g, working, job.get());
         }, null, null);
@@ -1958,7 +1991,7 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         box.addView(strength.view);
         box.addView(Dialogs.note(this, "100% ينظّف بالكامل. لو حسيت الصوت صار «مكتوم» نزّلها شوي (80–90%)."));
         box.addView(Dialogs.button(this, "أو حدد عينة الضوضاء بنفسك ←", false, () -> { preview.stop(); noisePrintDialog(); }));
-        showFx("إزالة الضوضاء", box, g,
+        showFx("إزالة الضوضاء", box, g, true,
                 () -> stream(() -> new DeepFilter(loadDenoiseModel(), strength.get() / 100f, threads())),
                 "جاري تنظيف الصوت…", () -> project.denoiseStrength = strength.get() / 100f);
     }
@@ -1976,9 +2009,9 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         box.addView(Dialogs.note(this, "سرعة الإغلاق"));
         box.addView(Dialogs.chips(this, new String[]{"ناعم", "متوسط", "سريع"}, 1, i -> release[0] = i == 0 ? 300f : i == 1 ? 150f : 60f));
         box.addView(Dialogs.note(this, "الحد محسوب تلقائيًا من صوتك (" + Math.round(auto) + " dB)."));
-        box.addView(Dialogs.note(this, "أو حدد مكان الضوضاء على الموجة والحد ينضبط منه:"));
+        box.addView(Dialogs.note(this, "أو اضغط على مكان الضوضاء في الموجة والحد ينضبط منه:"));
         WavePicker picker = new WavePicker(this);
-        box.addView(picker, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Theme.dp(this, 90)));
+        addWave(box, picker, null);
         final long gFrom = g.from;
         picker.setListener((a, b) -> {
             float[] x = FxRunner.render(g.snapshot, gFrom + a, (int) Math.min(b - a, 20L * SR), sources);
@@ -1986,7 +2019,7 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
             float lvl = Dsp.gainToDb(Dsp.rms(x));
             if (lvl > -100f) { thr.set(lvl + 6f); Dialogs.toast(this, "ضبطت الحد على " + Math.round(lvl + 6f) + " dB (فوق الضوضاء بـ 6)"); }
         });
-        loadOverview(g.snapshot, g.from, g.to, picker, null);
+        loadOverview(g.snapshot, g.from, g.to, picker, null, null);
         showFx("بوابة الضوضاء", box, g, () -> stream(() -> {
             NoiseGate.Params p = new NoiseGate.Params();
             p.thresholdDb = thr.get();
@@ -2042,66 +2075,177 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         showFx("مزيل طقطقة الفم", box, g, () -> stream(() -> new DeClick(SR, sens[0])), "أشيل الطقطقة…", null);
     }
 
+    /** Pauses: see on the waveform what will be cut, keep any of them with a tap, listen, then cut. */
     private void silenceDialog() {
         Target g = target();
         if (g == null) return;
-        float auto = NoiseGate.estimateThresholdDb(probe(g), SR) + 2f;
+        final PauseFinder finder = new PauseFinder(SR);
+        final boolean[] ready = {false};
+        final List<long[]> cuts = new ArrayList<>();       // relative to g.from
+        final boolean[][] on = {new boolean[0]};
+        final List<Long> kept = new ArrayList<>();         // a moment inside every pause the user keeps
+        final int[] focus = {-1};
         LinearLayout box = box(g);
-        Dialogs.Slider minLen = new Dialogs.Slider(this, "أي فراغ أطول من", 0.3f, 3f, 27, 0.8f, v -> fmtSec(v));
-        Dialogs.Slider keep = new Dialogs.Slider(this, "خلّه بطول", 0.1f, 1f, 18, 0.35f, v -> fmtSec(v));
-        Dialogs.Slider thr = new Dialogs.Slider(this, "مستوى الصمت", -80, -20, 60, auto, v -> Math.round(v) + " dB");
+        WavePicker wave = new WavePicker(this);
+        TextView info = Theme.text(this, "أدوّر على الفراغات…", 14, Theme.TEXT, true);
+
+        IconButton play = WaveTools.icon(this, Icons.PLAY, "اسمع بعد القص", null).background(Theme.ACCENT);
+        final boolean[] playing = {false};
+        final int[] serial = {0};
+        final long[] playFrom = {0};
+        final List<long[]> heard = new ArrayList<>();
+        final Runnable[] follow = new Runnable[1];
+        follow[0] = () -> {
+            if (playing[0] && !previewBusy.get() && !preview.isPlaying()) playing[0] = false;
+            play.icon(playing[0] ? Icons.STOP : Icons.PLAY);
+            if (!playing[0]) { wave.setHead(-1); return; }
+            if (!previewBusy.get()) wave.setHead(Edits.beforeCuts(playFrom[0] + preview.position(), heard));
+            play.postDelayed(follow[0], 40);
+        };
+        play.setOnClickListener(v -> {
+            if (playing[0]) { playing[0] = false; serial[0]++; stopPreview(); follow[0].run(); return; }
+            if (!ready[0]) return;
+            preview.stop();
+            // Start a little before the cut the user looks at, so the join itself is heard.
+            heard.clear();
+            for (int i = 0; i < cuts.size(); i++) if (on[0][i]) heard.add(cuts.get(i));
+            long start = wave.visibleStart();
+            if (focus[0] >= 0 && focus[0] < cuts.size()) start = cuts.get(focus[0])[0] - 2L * SR;
+            else for (long[] c : heard) if (c[0] >= start) { start = Math.max(start, c[0] - 2L * SR); break; }
+            playFrom[0] = Edits.afterCuts(Math.max(0, start), heard);
+            final List<long[]> now = new ArrayList<>(heard);
+            final long at = playFrom[0];
+            final int mine = ++serial[0];
+            playing[0] = true;
+            previewBusy.set(true);
+            worker.execute(() -> {
+                Track work = g.snapshot.copy();
+                for (int i = now.size() - 1; i >= 0; i--) Edits.rippleDeleteTrack(work, g.from + now.get(i)[0], g.from + now.get(i)[1]);
+                long left = Edits.afterCuts(g.to - g.from, now) - at;
+                float[] x = FxRunner.render(work, g.from + at, (int) Math.max(0, Math.min(left, 15L * SR)), sources);
+                if (mine != serial[0]) return;
+                preview.play(x);
+                previewBusy.set(false);
+            });
+            play.removeCallbacks(follow[0]);
+            follow[0].run();
+        });
+        LinearLayout listen = new LinearLayout(this);
+        listen.setGravity(Gravity.CENTER_VERTICAL);
+        listen.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
+        LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(Theme.dp(this, 44), Theme.dp(this, 44));
+        java.util.function.IntConsumer go = dir -> {
+            if (cuts.isEmpty()) return;
+            int n = focus[0];
+            if (n < 0) {   // the first one from what is visible
+                n = 0;
+                while (n < cuts.size() - 1 && cuts.get(n)[1] < wave.visibleStart()) n++;
+            } else n = Math.max(0, Math.min(cuts.size() - 1, n + dir));
+            focus[0] = n;
+            wave.show(cuts.get(n)[0], cuts.get(n)[1]);
+        };
+        listen.addView(WaveTools.icon(this, Icons.LEFT, "الفراغ السابق", () -> go.accept(-1)), nlp);
+        listen.addView(play, new LinearLayout.LayoutParams(Theme.dp(this, 48), Theme.dp(this, 48)));
+        listen.addView(WaveTools.icon(this, Icons.RIGHT, "الفراغ التالي", () -> go.accept(1)), nlp);
+        addWave(box, wave, listen);
+        info.setPadding(0, Theme.dp(this, 10), 0, 0);
+        box.addView(info);
+        box.addView(Dialogs.note(this, "الأحمر هو اللي بينقص. اضغط على أي واحد عشان تخليه، واضغطه مرة ثانية ترجعه للقص."));
+
+        Dialogs.Slider minLen = new Dialogs.Slider(this, "أي فراغ أطول من", 0.2f, 3f, 28, 0.7f, v -> fmtSec(v));
+        Dialogs.Slider keep = new Dialogs.Slider(this, "خلّه بطول", 0.1f, 1f, 18, 0.35f, v -> String.format(java.util.Locale.US, "%.2f ث", v));
+        Dialogs.Slider thr = new Dialogs.Slider(this, "مستوى الصمت", -80, -10, 70, -45, v -> Math.round(v) + " dB");
+        Switch small = styledSwitch("تجاهل الطقطقات والنفس", true);
+        Switch join = styledSwitch("ادمج الصوت قطعة وحدة بعدها", prefs.silenceJoin());
+
+        Runnable tell = () -> {
+            long cut = 0;
+            int n = 0;
+            for (int i = 0; i < cuts.size(); i++) if (on[0][i]) { n++; cut += cuts.get(i)[1] - cuts.get(i)[0]; }
+            long total = g.to - g.from;
+            info.setText(n == 0 ? (cuts.isEmpty() ? "ما فيه فراغات بهالإعدادات" : "ما فيه شي محدد للقص")
+                    : "ينقص " + n + " فراغ (" + fmtSec(cut / (float) SR) + ")، والمدة من " + Theme.time(total, SR, false) + " إلى " + Theme.time(total - cut, SR, false));
+        };
+        Runnable find = () -> {
+            if (!ready[0]) return;
+            if (playing[0]) play.performClick();
+            cuts.clear();
+            cuts.addAll(FxRunner.pauseCuts(finder, 0, thr.get(), minLen.get(), keep.get(), small.isChecked()));
+            on[0] = new boolean[cuts.size()];
+            for (int i = 0; i < cuts.size(); i++) {
+                on[0][i] = true;
+                for (long k : kept) if (k >= cuts.get(i)[0] && k < cuts.get(i)[1]) on[0][i] = false;
+            }
+            focus[0] = -1;
+            wave.setCuts(cuts, on[0]);
+            tell.run();
+        };
+        wave.setCuts(cuts, on[0]);
+        wave.setCutListener(i -> {
+            if (playing[0]) play.performClick();
+            on[0][i] = !on[0][i];
+            long[] c = cuts.get(i);
+            if (on[0][i]) kept.removeIf(k -> k >= c[0] && k < c[1]);
+            else kept.add((c[0] + c[1]) / 2);
+            focus[0] = i;
+            wave.invalidate();
+            tell.run();
+        });
+        float[][] presets = {{1.2f, 0.7f}, {0.7f, 0.35f}, {0.4f, 0.2f}};
+        View speed = Dialogs.chips(this, new String[]{"هادي", "متوسط", "سريع"}, 1, i -> {
+            minLen.set(presets[i][0]);
+            keep.set(presets[i][1]);
+            find.run();
+        });
+        box.addView(speed);
+        minLen.onChange(find);
+        keep.onChange(find);
+        thr.onChange(find);
+        small.setOnCheckedChangeListener((v, c) -> find.run());
         box.addView(minLen.view);
         box.addView(keep.view);
         box.addView(thr.view);
-        Switch join = styledSwitch("ادمج الصوت قطعة وحدة بعدها", prefs.silenceJoin());
+        box.addView(small);
         box.addView(join);
-        box.addView(Dialogs.note(this, "مع الدمج أي تأثير تحطه بعدين يمشي على الصوت كله. طفّه لو تبي تعدّل كل قطعة لحالها. مستوى الصمت محسوب تلقائيًا (" + Math.round(auto) + " dB)."));
+        box.addView(Dialogs.note(this, "مستوى الصمت محسوب من تسجيلك. إذا فيه فراغات ما انلقت ارفعه، وإذا أكل من الكلام نزّله. مع الدمج أي تأثير تحطه بعدين يمشي على الصوت كله."));
+        loadOverview(g.snapshot, g.from, g.to, wave, finder, () -> {
+            ready[0] = true;
+            thr.set(finder.autoThresholdDb());
+            find.run();
+        });
         toolPanel = Dialogs.dock(this, "إزالة الصمت", null, box, null, "تطبيق", () -> {
+            if (!ready[0]) { Dialogs.toast(this, "لحظة، لسه أقرأ الصوت"); return; }
             prefs.silenceJoin(join.isChecked());
-            runSilence(g, thr.get(), minLen.get(), keep.get(), join.isChecked());
-        }, null, null);
+            List<long[]> chosen = new ArrayList<>();
+            for (int i = 0; i < cuts.size(); i++) if (on[0][i]) chosen.add(new long[]{g.from + cuts.get(i)[0], g.from + cuts.get(i)[1]});
+            runSilence(g, chosen, join.isChecked());
+        }, null, null, 0.56f);
+        toolPanel.setOnDismissListener(d -> { playing[0] = false; serial[0]++; stopPreview(); });
     }
 
-    /** The parts to cut from found pauses, keeping `keepSec` of each. */
-    private static List<long[]> cutsFor(List<Dynamics.Span> spans, float keepSec) {
-        long half = Math.round(keepSec * SR / 2);
-        List<long[]> cuts = new ArrayList<>();
-        for (Dynamics.Span s : spans) {
-            long a = s.start + half, b = s.end - half;
-            if (b - a >= SR / 20) cuts.add(new long[]{a, b});
-        }
-        return cuts;
-    }
-
-    private void runSilence(Target g, float thrDb, float minSec, float keepSec, boolean join) {
-        final List<long[]> cuts = new ArrayList<>();
-        final long[] removed = {0};
+    private void runSilence(Target g, List<long[]> cuts, boolean join) {
+        long sum = 0;
+        for (long[] c : cuts) sum += c[1] - c[0];
+        final long removed = sum;
         final boolean[] joined = {false};
         rework(g.track, "أشيل الفراغات…", (work, p) -> {
-            float share = join ? 0.6f : 1f;
-            cuts.addAll(cutsFor(FxRunner.findSilence(work, g.from, g.to, thrDb, Math.max(minSec, keepSec + 0.05f), sources,
-                    f -> p.update(f * share)), keepSec));
             long[] now = Edits.spanOf(work, g.from, g.to);
             // Nothing to cut, but the sound is still in pieces (from an earlier run): join them anyway.
             if (cuts.isEmpty() && !(join && now != null && Edits.countIn(work, now[0], now[1]) > 1)) return null;
-            for (int i = cuts.size() - 1; i >= 0; i--) {
-                Edits.rippleDeleteTrack(work, cuts.get(i)[0], cuts.get(i)[1]);
-                removed[0] += cuts.get(i)[1] - cuts.get(i)[0];
-            }
+            for (int i = cuts.size() - 1; i >= 0; i--) Edits.rippleDeleteTrack(work, cuts.get(i)[0], cuts.get(i)[1]);
             if (join) {
-                long[] sp = Edits.spanOf(work, g.from, g.to - removed[0]);
-                if (sp != null && Edits.countIn(work, sp[0], sp[1]) > 1)
-                    FxRunner.join(work, sp[0], sp[1], sources, f -> p.update(share + f * (1 - share)));
+                long[] sp = Edits.spanOf(work, g.from, g.to - removed);
+                if (sp != null && Edits.countIn(work, sp[0], sp[1]) > 1) FxRunner.join(work, sp[0], sp[1], sources, p);
             }
             return "";
         }, id -> {
             Edits.followCuts(project, trackById(g.track.id), cuts);
-            if (g.scope == RANGE) timeline.selB = Math.max(timeline.selA, timeline.selB - removed[0]);
+            if (g.scope == RANGE) timeline.selB = Math.max(timeline.selA, timeline.selB - removed);
             else timeline.clearRange();
             timeline.selectedClipId = null;
             joined[0] = true;
-        }, () -> cuts.isEmpty() ? (joined[0] ? "ما فيه فراغات طويلة، ودمجت القطع" : "ما لقيت فراغات طويلة")
-                : "شلت " + cuts.size() + " فراغ (" + fmtSec(removed[0] / (float) SR) + ")" + (join ? " ودمجت الصوت" : ""));
+        }, () -> cuts.isEmpty() ? (joined[0] ? "ما فيه فراغات محددة، ودمجت القطع" : "ما فيه شي ينقص")
+                : "شلت " + cuts.size() + " فراغ (" + fmtSec(removed / (float) SR) + ")" + (join ? " ودمجت الصوت" : ""));
     }
 
     // ---- improving
@@ -2698,25 +2842,50 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         return g;
     }
 
-    /** Overview peaks of a track (for the wave picker), computed in the background. */
-    private void loadOverview(Track snapshot, long from, long to, WavePicker picker, Runnable done) {
+    /** Peaks this close together let the wave picker zoom in to about half a second. */
+    private static final int PEAK = SR / 200;
+
+    /**
+     * Overview peaks of a track (for the wave picker), computed in the background. When pauses is
+     * given, the sound is measured for finding pauses in the same pass.
+     */
+    private void loadOverview(Track snapshot, long from, long to, WavePicker picker, PauseFinder pauses, Runnable done) {
         worker.execute(() -> {
-            int buckets = 400;
-            float[] pk = new float[buckets];
-            long len = to - from;
-            float[] buf = new float[65536];
-            for (long p = 0; p < len; p += buf.length) {
-                int n = (int) Math.min(buf.length, len - p);
-                java.util.Arrays.fill(buf, 0, n, 0f);
-                new com.mohammed.audiostudio.audio.Mixer(sources).addTrack(snapshot, from + p, buf, n, 1f);
-                for (int i = 0; i < n; i++) {
-                    int b = (int) ((p + i) * buckets / len);
-                    float v = Math.abs(buf[i]);
-                    if (b < buckets && v > pk[b]) pk[b] = v;
+            try {
+                long len = to - from;
+                float[] pk = new float[(int) ((len + PEAK - 1) / PEAK)];
+                float[] buf = new float[65536];
+                com.mohammed.audiostudio.audio.Mixer mixer = new com.mohammed.audiostudio.audio.Mixer(sources);
+                for (long p = 0; p < len; p += buf.length) {
+                    int n = (int) Math.min(buf.length, len - p);
+                    java.util.Arrays.fill(buf, 0, n, 0f);
+                    mixer.addTrack(snapshot, from + p, buf, n, 1f);
+                    if (pauses != null) pauses.add(buf, n);
+                    for (int i = 0; i < n; i++) {
+                        int b = (int) ((p + i) / PEAK);
+                        float v = Math.abs(buf[i]);
+                        if (v > pk[b]) pk[b] = v;
+                    }
                 }
+                runOnUiThread(() -> { picker.setData(pk, PEAK, len); if (done != null) done.run(); });
+            } catch (Throwable e) {
+                runOnUiThread(() -> picker.setMessage("ما قدرت أقرأ الصوت"));
             }
-            runOnUiThread(() -> { picker.setData(pk, len); if (done != null) done.run(); });
         });
+    }
+
+    /** The wave picker with its zoom buttons. extra = one more button at the end of the row, or null. */
+    private LinearLayout addWave(LinearLayout box, WavePicker picker, View extra) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Theme.dp(this, 178));
+        lp.topMargin = Theme.dp(this, 6);
+        box.addView(picker, lp);
+        LinearLayout row = WaveTools.row(this);
+        WaveTools.add(row, WaveTools.icon(this, Icons.MINUS, "تصغير الموجة", () -> picker.zoom(0.5f)));
+        WaveTools.add(row, WaveTools.icon(this, Icons.PLUS, "تكبير الموجة", () -> picker.zoom(2f)));
+        row.addView(WaveTools.word(this, "الكل", picker::showAll));
+        if (extra != null) { WaveTools.space(row); row.addView(extra); }
+        box.addView(row);
+        return row;
     }
 
     /** Quietest 1.5 s of the recording that is not digital silence (relative position), or null. */
@@ -2744,6 +2913,8 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         return new long[]{(long) at * f, (long) (at + win) * f};
     }
 
+    private static final int MAX_SAMPLES = 4;
+
     /** Remove steady noise: mark where the noise is on the whole recording, then clean everything. */
     private void noisePrintDialog() {
         Track t = selTrack();
@@ -2751,58 +2922,184 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         final long from = t.firstStart(), to = t.end();
         if (to <= from) { Dialogs.toast(this, "المسار فاضي"); return; }
         final Track snap = t.copy();
+        // The samples, relative to the start of the recording; one of them is being edited.
+        final List<long[]> parts = new ArrayList<>();
+        final int[] cur = {0};
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.addView(Theme.text(this, "١) حدد مكان الضوضاء", 15, Theme.TEXT, true));
-        box.addView(Dialogs.note(this, "اسحب على الموجة فوق جزء فيه الضجة بس (مثل صوت المكيف بدون كلام). حددت لك أهدى جزء تلقائيًا، وتقدر تغيّره."));
+        box.addView(Theme.text(this, "١) مكان الضجة", 15, Theme.TEXT, true));
+        box.addView(Dialogs.note(this, "حددت لك أهدى مكان. اسحب المقبضين تكبّر العينة أو تصغّرها، واسحبها من وسطها تنقلها، أو اضغط على أي مكان ثاني. كبّر الموجة بإصبعين."));
         WavePicker picker = new WavePicker(this);
-        box.addView(picker, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Theme.dp(this, 110)));
-        TextView pickInfo = Theme.text(this, "", 12.5f, Theme.AMBER, false);
-        pickInfo.setPadding(0, Theme.dp(this, 4), 0, 0);
-        box.addView(pickInfo);
-        picker.setListener((a, b) -> pickInfo.setText("المحدد: " + Theme.time(b - a, SR, true) + (b - a < SR / 2 ? " (قصير، خلّه نص ثانية على الأقل)" : "")));
-        loadOverview(snap, from, to, picker, () -> {
-            long[] q = quietestPart(snap, from, to);
-            if (q != null) { picker.setRange(q[0], q[1]); pickInfo.setText("حددت لك أهدى جزء تلقائيًا (" + Theme.time(q[1] - q[0], SR, true) + ")"); }
-        });
-        LinearLayout listenRow = new LinearLayout(this);
-        listenRow.setOrientation(LinearLayout.HORIZONTAL);
-        listenRow.setPadding(0, Theme.dp(this, 6), 0, 0);
-        listenRow.addView(Dialogs.button(this, "▶ اسمع الضوضاء المحددة", false, () -> {
+        TextView info = Theme.text(this, "", 12.5f, Theme.TEXT2, false);
+        info.setPadding(0, Theme.dp(this, 8), 0, 0);
+
+        IconButton loop = WaveTools.icon(this, Icons.PLAY, "اسمع العينة", null);
+        final boolean[] looping = {false};
+        final Runnable[] follow = new Runnable[1];
+        follow[0] = () -> {
+            if (looping[0] && !preview.isRepeating()) looping[0] = false;
+            loop.icon(looping[0] ? Icons.STOP : Icons.PLAY);
+            picker.setHead(looping[0] ? picker.start() + preview.position() : -1);
+            if (looping[0]) loop.postDelayed(follow[0], 40);
+        };
+        Runnable startLoop = () -> {
             if (picker.start() < 0) return;
-            int n = (int) Math.min(picker.end() - picker.start(), 5L * SR);
-            preview.play(FxRunner.render(snap, from + picker.start(), n, sources));
+            stopPreview();
+            int n = (int) Math.min(picker.end() - picker.start(), 10L * SR);
+            preview.repeat(FxRunner.render(snap, from + picker.start(), n, sources));
+            looping[0] = true;
+            loop.removeCallbacks(follow[0]);
+            follow[0].run();
+        };
+        loop.setOnClickListener(v -> {
+            if (looping[0]) { looping[0] = false; preview.stop(); follow[0].run(); }
+            else startLoop.run();
+        });
+        LinearLayout listen = new LinearLayout(this);
+        listen.setGravity(Gravity.CENTER_VERTICAL);
+        listen.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
+        listen.addView(Theme.text(this, "اسمعها", 12.5f, Theme.TEXT2, false));
+        LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(Theme.dp(this, 44), Theme.dp(this, 44));
+        llp.setMarginStart(Theme.dp(this, 8));
+        listen.addView(loop, llp);
+        LinearLayout tools = addWave(box, picker, listen);
+        tools.addView(WaveTools.word(this, "العينة", picker::showPart), 2);
+
+        final int[] serial = {0};
+        Runnable check = () -> {
+            if (picker.start() < 0) return;
+            long a = picker.start(), b = picker.end();
+            while (parts.size() <= cur[0]) parts.add(null);
+            parts.set(cur[0], new long[]{a, b});
+            if (b - a < SR / 4) {
+                info.setTextColor(Theme.AMBER);
+                info.setText("العينة قصيرة مرة. خلّها ربع ثانية على الأقل، والأفضل ثانية.");
+                serial[0]++;
+                return;
+            }
+            final int mine = ++serial[0];
+            worker.execute(() -> {
+                float[] x = FxRunner.render(snap, from + a, (int) Math.min(b - a, 20L * SR), sources);
+                NoiseReduce.Profile pr = NoiseReduce.learn(x);
+                runOnUiThread(() -> {
+                    if (mine != serial[0]) return;
+                    boolean mixed = pr != null && pr.dropped > 0.12f;
+                    info.setTextColor(pr == null || mixed ? Theme.AMBER : Theme.TEXT2);
+                    info.setText(pr == null ? "هالمكان صامت تمامًا، ما فيه ضجة أتعلم منها. اختر مكان ثاني."
+                            : mixed ? "⚠ شكل العينة فيها كلام أو حركة. تجاهلت هالجزء منها، بس الأفضل تنقلها لمكان فيه الضجة لحالها."
+                            : "✓ العينة نظيفة. مستوى الضجة " + Math.round(pr.levelDb()) + " dB");
+                });
+            });
+        };
+        Runnable changed = () -> { check.run(); if (looping[0]) startLoop.run(); };
+        box.addView(WaveTools.edges(this, picker, changed));
+        box.addView(info);
+
+        // Several samples, for noise that changes (the fan goes on, a window opens).
+        LinearLayout which = WaveTools.row(this);
+        which.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        final Runnable[] draw = new Runnable[1];
+        draw[0] = () -> {
+            which.removeAllViews();
+            List<long[]> rest = new ArrayList<>();
+            for (int i = 0; i < parts.size(); i++) if (i != cur[0] && parts.get(i) != null) rest.add(parts.get(i));
+            picker.setOthers(rest);
+            if (parts.size() > 1) {
+                String[] names = new String[parts.size()];
+                for (int i = 0; i < names.length; i++) names[i] = (names.length > 2 ? "" : "عينة ") + (i + 1);
+                which.addView(Dialogs.chips(this, names, cur[0], i -> {
+                    if (i == cur[0]) { picker.showPart(); return; }
+                    cur[0] = i;
+                    picker.setRange(parts.get(i)[0], parts.get(i)[1]);
+                    draw[0].run();
+                    changed.run();
+                }));
+                WaveTools.add(which, WaveTools.icon(this, Icons.DELETE, "احذف العينة المحددة", () -> {
+                    parts.remove(cur[0]);
+                    cur[0] = Math.max(0, cur[0] - 1);
+                    picker.setRange(parts.get(cur[0])[0], parts.get(cur[0])[1]);
+                    draw[0].run();
+                    changed.run();
+                }));
+            }
+            if (parts.size() < MAX_SAMPLES) which.addView(WaveTools.word(this, parts.size() > 1 ? "+ عينة" : "+ عينة ثانية (إذا الضجة تتغير)", () -> {
+                if (picker.start() < 0) return;
+                long n = picker.end() - picker.start(), total = to - from;
+                parts.set(cur[0], new long[]{picker.start(), picker.end()});
+                cur[0] = parts.size();
+                // Put it where the user is looking, or half a recording away when that is taken.
+                long at = picker.zoomedIn() ? picker.end() + n : (picker.start() + total / 2) % total;
+                at = Math.max(0, Math.min(total - n, at));
+                parts.add(new long[]{at, at + n});
+                picker.setRange(at, at + n);
+                draw[0].run();
+                changed.run();
+                Dialogs.toast(this, "انقل العينة الجديدة لمكان الضجة الثانية");
+            }));
+        };
+        picker.setListener((a, b) -> { changed.run(); if (which.getChildCount() == 0) draw[0].run(); });
+        box.addView(which);
+
+        loadOverview(snap, from, to, picker, null, () -> worker.execute(() -> {
+            long[] q = quietestPart(snap, from, to);
+            runOnUiThread(() -> {
+                if (picker.start() >= 0) return;   // already chosen by hand
+                if (q == null) { info.setText("اضغط على مكان فيه الضجة بدون كلام."); return; }
+                picker.setRange(q[0], q[1]);
+                check.run();
+                draw[0].run();
+            });
         }));
-        box.addView(listenRow);
 
-        TextView step2 = Theme.text(this, "٢) القوة", 15, Theme.TEXT, true);
-        step2.setPadding(0, Theme.dp(this, 14), 0, 0);
+        TextView step2 = Theme.text(this, "٢) الإزالة", 15, Theme.TEXT, true);
+        step2.setPadding(0, Theme.dp(this, 16), 0, Theme.dp(this, 8));
         box.addView(step2);
-        Dialogs.Slider amount = new Dialogs.Slider(this, "مقدار الإزالة", 3, 30, 27, 18, v -> Math.round(v) + " dB");
+        final boolean[] both = {false};
+        Dialogs.Slider amount = new Dialogs.Slider(this, "مقدار الإزالة", 3, 40, 37, 22, v -> Math.round(v) + " dB");
+        Dialogs.Slider protect = new Dialogs.Slider(this, "حماية الصوت وقت الكلام", 0, 100, 20, 30, v -> Math.round(v) + "%");
+        Dialogs.Slider share = new Dialogs.Slider(this, "نسبة الذكاء الاصطناعي", 10, 100, 18, 70, v -> Math.round(v) + "%");
+        share.view.setVisibility(View.GONE);
+        box.addView(Dialogs.chips(this, new String[]{"بالعينة", "العينة + الذكاء الاصطناعي"}, 0, i -> {
+            both[0] = i == 1;
+            share.view.setVisibility(both[0] ? View.VISIBLE : View.GONE);
+        }));
         box.addView(amount.view);
-        box.addView(Dialogs.note(this, "18 مناسب لأغلب الحالات. وقت الكلام يخفف الإزالة تلقائيًا عشان ما تتأثر نبرة صوتك. لو بقى شي من الضجة بين الكلام ارفعه."));
+        box.addView(protect.view);
+        box.addView(share.view);
+        box.addView(Dialogs.note(this, "الحماية تخفف الإزالة وأنت تتكلم: إذا تسمع الضجة تحت كلامك نزّلها، وإذا صوتك تأثر ارفعها. واضغط «اللي انشال»: لو سمعت كلامك فيه يعني الإزالة قوية."));
 
-        Supplier<NoiseReduce.Profile> learn = () -> {
-            if (picker.start() < 0 || picker.end() - picker.start() < SR / 4) return null;
-            float[] x = FxRunner.render(snap, from + picker.start(), (int) Math.min(picker.end() - picker.start(), 20L * SR), sources);
-            return NoiseReduce.learn(x, false);
+        final NoiseReduce.Profile[][] used = {null};
+        // The samples are read here (on the screen's thread), the work happens later.
+        Supplier<Job> job = () -> {
+            List<NoiseReduce.Profile> found = new ArrayList<>();
+            for (int i = 0; i < Math.max(1, parts.size()); i++) {
+                long[] q = i == cur[0] && picker.start() >= 0 ? new long[]{picker.start(), picker.end()} : i < parts.size() ? parts.get(i) : null;
+                if (q == null || q[1] - q[0] < SR / 10) continue;
+                NoiseReduce.Profile pr = NoiseReduce.learn(FxRunner.render(snap, from + q[0], (int) Math.min(q[1] - q[0], 20L * SR), sources));
+                if (pr != null) found.add(pr);
+            }
+            if (found.isEmpty()) { Dialogs.toast(this, "حدد مكان فيه الضجة أول"); return null; }
+            final NoiseReduce.Profile[] all = found.toArray(new NoiseReduce.Profile[0]);
+            used[0] = all;
+            final float am = amount.get(), pt = protect.get() / 100f, sh = share.get() / 100f;
+            final boolean ai = both[0];
+            return stream(() -> ai ? new Blend(new DeepFilter(loadDenoiseModel(), 1f, threads()), NoiseReduce.of(all, am, pt, SR), sh)
+                    : NoiseReduce.of(all, am, pt, SR));
         };
         Target whole = new Target();
         whole.track = t; whole.snapshot = snap; whole.from = from; whole.to = to; whole.label = "«" + t.name + "» كامل";
+        whole.listenAt = () -> picker.zoomedIn() ? from + picker.visibleStart() : null;
         TextView pstatus = Theme.text(this, "", 12.5f, Theme.TEXT2, false);
-        View listen = previewBar(whole, () -> {
-            NoiseReduce.Profile pr = learn.get();
-            if (pr == null) { Dialogs.toast(this, "حدد جزء الضوضاء أول"); return null; }
-            float am = amount.get();
-            return stream(() -> new NoiseReduce(pr, am, 6f, SR));
-        }, pstatus);
-        Dialogs.dock(this, "إزالة الضوضاء", pstatus, box, listen, "تطبيق", () -> {
-            NoiseReduce.Profile pr = learn.get();
-            if (pr == null) { Dialogs.toast(this, "حدد جزء الضوضاء أول"); return; }
-            project.noiseProfile = pr.db;
-            float am = amount.get();
-            apply(whole, "أشيل الضوضاء من التسجيل كله…", stream(() -> new NoiseReduce(pr, am, 6f, SR)));
-        }, null, null).setOnDismissListener(d -> stopPreview());
+        View bar = previewBar(whole, job, pstatus, true);
+        Dialogs.dock(this, "إزالة الضوضاء", pstatus, box, bar, "تطبيق", () -> {
+            Job j = job.get();
+            if (j == null) return;
+            // Kept with the project for "channel chain".
+            project.noiseProfile = used[0][0].db;
+            project.noiseMore.clear();
+            for (int i = 1; i < used[0].length; i++) project.noiseMore.add(used[0][i].db);
+            apply(whole, "أشيل الضوضاء من التسجيل كله…", j);
+        }, null, null, 0.56f).setOnDismissListener(d -> { looping[0] = false; stopPreview(); });
     }
 
     // ---- echo and reverb
@@ -2902,7 +3199,9 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
         final VoiceIdentity.Params vp = new VoiceIdentity.Params();
         vp.pitch = project.voicePitch; vp.formant = project.voiceFormant; vp.variation = project.voiceVariation;
         vp.tilt = project.voiceTilt; vp.seed = project.voiceSeed;
-        final NoiseReduce.Profile printForChain = project.noiseProfile == null ? null : new NoiseReduce.Profile(project.noiseProfile.clone());
+        final NoiseReduce.Profile[] printForChain = project.noiseProfile == null ? null : new NoiseReduce.Profile[1 + project.noiseMore.size()];
+        if (printForChain != null) for (int i = 0; i < printForChain.length; i++)
+            printForChain[i] = new NoiseReduce.Profile((i == 0 ? project.noiseProfile : project.noiseMore.get(i - 1)).clone());
         worker.execute(() -> {
             Track work = g.snapshot.copy();
             final List<long[]> cuts = new ArrayList<>();
@@ -2911,19 +3210,17 @@ public final class EditorActivity extends Activity implements TimelineView.Host,
             int total = cfg.steps(), done = 0;
             try {
                 if (cfg.denoise && cfg.denoiseUsePrint && printForChain != null) {
-                    to = step(work, from, to, new NoiseReduce(printForChain, 6f + 18f * cfg.denoiseStrength, 6f, SR), card, cancelled, done++, total);
+                    to = step(work, from, to, NoiseReduce.of(printForChain, 6f + 18f * cfg.denoiseStrength, 0.3f, SR), card, cancelled, done++, total);
                 } else if (cfg.denoise) {
                     final DeepFilter f = new DeepFilter(loadDenoiseModel(), cfg.denoiseStrength, threads());
                     try { to = step(work, from, to, f, card, cancelled, done++, total); } finally { f.close(); }
                 }
                 if (cfg.dereverb) to = step(work, from, to, new DeReverb(SR, cfg.dereverbStrength), card, cancelled, done++, total);
                 if (cfg.silence) {
-                    float[] sample = FxRunner.render(work, from, (int) Math.min(to - from, 30L * SR), sources);
-                    float thr = NoiseGate.estimateThresholdDb(sample, SR) + 2f;
                     final int k = done++;
-                    List<Dynamics.Span> spans = FxRunner.findSilence(work, from, to, thr, Math.max(cfg.silenceMin, cfg.silenceKeep + 0.05f), sources,
+                    PauseFinder pf = FxRunner.measurePauses(work, from, to, sources,
                             f -> { card.update((k + f) / total); return !cancelled.get(); });
-                    cuts.addAll(cutsFor(spans, cfg.silenceKeep));
+                    cuts.addAll(FxRunner.pauseCuts(pf, from, pf.autoThresholdDb(), cfg.silenceMin, cfg.silenceKeep, true));
                     for (int i = cuts.size() - 1; i >= 0; i--) {
                         Edits.rippleDeleteTrack(work, cuts.get(i)[0], cuts.get(i)[1]);
                         to -= cuts.get(i)[1] - cuts.get(i)[0];

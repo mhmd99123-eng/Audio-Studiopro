@@ -5,7 +5,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 
 import com.mohammed.audiostudio.dsp.Dsp;
-import com.mohammed.audiostudio.dsp.Dynamics;
+import com.mohammed.audiostudio.dsp.PauseFinder;
 import com.mohammed.audiostudio.dsp.Progress;
 import com.mohammed.audiostudio.dsp.SfxSynth;
 import com.mohammed.audiostudio.model.Clip;
@@ -46,7 +46,7 @@ public class JoinTest {
         Track t = new Track();
         t.id = "t";
         put(s, t, speech(), 0).gainDb = -3f;
-        List<Dynamics.Span> spans = FxRunner.findSilence(t, 0, t.end(), -50f, 0.5, s, Progress.NONE);
+        List<PauseFinder.Span> spans = FxRunner.measurePauses(t, 0, t.end(), s, Progress.NONE).find(-50f, 0.5, true);
         assertTrue(spans.size() >= 2);
         for (int i = spans.size() - 1; i >= 0; i--)
             Edits.rippleDeleteTrack(t, spans.get(i).start + SR / 10, spans.get(i).end - SR / 10);
